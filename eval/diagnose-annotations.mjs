@@ -8,7 +8,8 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadBeingDB, wasmDir } from "./node-beingdb.mjs";
+import { loadBeingDB, chatbot, manifest } from "./node-beingdb.mjs";
+import { datasetDir } from "../scripts/lib/server.mjs";
 import { buildSchema } from "../src/schema.js";
 import { buildPrompt, PROMPT_VERSION } from "../src/prompt.js";
 
@@ -32,23 +33,24 @@ const check = (ok, label) => {
 };
 
 // 1. Export: declarations stored in each predicate's pack meta.
-const meta = JSON.parse(readFileSync(path.join(wasmDir, "rewind.browser.json"), "utf8")).tree.meta;
+const exportFile = path.join(datasetDir, manifest.export.file);
+const meta = JSON.parse(readFileSync(exportFile, "utf8")).tree.meta;
 const declared = Object.fromEntries(Object.entries(meta).map(([n, m]) => [n, JSON.parse(m).declaration]).filter(([, d]) => d));
 const declaredDescs = Object.values(declared).filter((d) => d.description).length;
 const declaredRoles = Object.values(declared).filter((d) => d.arguments).length;
-console.log(`export:  ${declaredDescs}/${Object.keys(meta).length} descriptions, ${declaredRoles} role sets  (${path.join(wasmDir, "rewind.browser.json")})`);
+console.log(`export:  ${declaredDescs}/${Object.keys(meta).length} descriptions, ${declaredRoles} role sets  (${exportFile})`);
 
-// 2. Runtime: BeingDB.predicates().
+// 2. Runtime: predicates().
 const { db, summary } = await loadBeingDB();
-const preds = db.predicates().predicates;
+const preds = (await db.predicates()).predicates;
 const rtDescs = preds.filter((p) => p.description).length;
 const rtRoles = preds.filter((p) => p.arguments.some((a) => a.role)).length;
 console.log(`runtime: ${rtDescs}/${preds.length} descriptions, ${rtRoles} role sets  (fingerprint ${summary.environmentFingerprint})`);
 check(rtDescs === declaredDescs && rtRoles === declaredRoles, "WASM runtime exposes every declared description and role set");
 
 // 3. Schema and prompt: the same construction as the benchmark page.
-const schema = buildSchema(db);
-const prompt = buildPrompt(schema);
+const schema = await buildSchema(db);
+const prompt = buildPrompt(schema, chatbot);
 const detailed = preds.filter((p) => schema.text.split("\n").some((l) => l.startsWith(`${p.name}(`)));
 const inText = detailed.filter((p) => p.description && schema.text.includes(p.description)).length;
 const rolesInText = detailed.filter((p) => schema.text.includes(`${p.name}(${p.arguments.map((a) => a.role).join(", ")})`)).length;

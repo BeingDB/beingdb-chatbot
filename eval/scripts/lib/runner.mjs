@@ -8,8 +8,8 @@
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { root, startServer } from "../../../scripts/lib/server.mjs";
-import { hostInfo, memorySnapshot, provenance, vendorPaths } from "./provenance.mjs";
+import { root, startServer, datasetDir, runtimeDir, webllmDir } from "../../../scripts/lib/server.mjs";
+import { hostInfo, memorySnapshot, provenance } from "./provenance.mjs";
 import { loadSuite, DEFAULT_QUESTIONS } from "./suite.mjs";
 import { aggregate } from "./summary.mjs";
 import { RESULT_SCHEMA, RESULTS_DIR, groupByTrial } from "./runs.mjs";
@@ -29,8 +29,8 @@ export const DEFAULTS = {
   maxTokens: 200,
   repetitionPenalty: 1.0,
   repairAttempts: 2,
-  // How replies are repaired: "model" (run 9), "db-guided" (run 10) or "proven-only" (run 11).
-  repairPolicy: "model",
+  // How replies are repaired: "proven-only" (run 11, as in the chatbot), "model" (run 9) or "db-guided" (run 10).
+  repairPolicy: "proven-only",
   warmup: false,
   headless: false,
   cold: false,
@@ -87,10 +87,9 @@ async function ensureServer(port) {
   };
 }
 
-function checkVendor() {
-  const v = vendorPaths();
-  for (const f of [path.join(v.wasmDir, "main.bc.wasm.js"), path.join(v.wasmDir, "rewind.browser.json"), path.join(v.webllmDir, "index.js")])
-    if (!existsSync(f)) throw new BenchmarkError("setup_failed", `missing ${path.relative(root, f)}: run 'npm install' and 'npm run link' (needs ../beingdb-wasm)`);
+function checkInstalled() {
+  for (const f of [path.join(runtimeDir, "beingdb.js"), path.join(webllmDir, "index.js"), path.join(datasetDir, "manifest.json")])
+    if (!existsSync(f)) throw new BenchmarkError("setup_failed", `missing ${path.relative(root, f)}: run 'npm install'`);
 }
 
 async function modelRecord(modelId) {
@@ -224,7 +223,7 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
   if (!(o.browser in CHANNELS)) throw new BenchmarkError("setup_failed", `--browser must be one of ${Object.keys(CHANNELS).join(", ")}`);
   const record = await modelRecord(o.model);
   if (!record) throw new BenchmarkError("setup_failed", `${o.model} is not in the installed WebLLM prebuilt model list; see: npm run models`);
-  checkVendor();
+  checkInstalled();
 
   let suite;
   try {

@@ -150,11 +150,11 @@ function variablesForConstant(c, refParsed, genParsed) {
 
 // ---- Context from the loaded pack (built once per page) ----
 
-export function buildAnalysisContext(db, schema) {
+export async function buildAnalysisContext(db, schema) {
   const atoms = new Map(); // atom -> Set("predicate/position")
   for (const p of schema.meta.predicates) {
     const vars = p.arguments.map((_, i) => `A${i}`);
-    const r = db.query(`find ${vars.join(", ")}\nwhere\n  ${p.name}(${vars.join(", ")})`);
+    const r = await db.query(`find ${vars.join(", ")}\nwhere\n  ${p.name}(${vars.join(", ")})`);
     if (r.status !== "ok") continue;
     for (const row of r.response.results)
       vars.forEach((v, i) => {
@@ -200,7 +200,7 @@ const errorCodes = (attempt) => [...new Set(errorsOf(attempt.db?.response).map((
 const PATTERN_LINE = /^(\s*)([a-z][a-z0-9_]*)\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)\s*$/;
 
 // Predicates whose (single) argument swap makes the query correct, checked by BeingDB.
-function swapProbe(item, ref, dsl, db) {
+async function swapProbe(item, ref, dsl, db) {
   const lines = dsl.split("\n");
   const fixed = [];
   for (let i = 0; i < lines.length; i++) {
@@ -208,7 +208,7 @@ function swapProbe(item, ref, dsl, db) {
     if (!m) continue;
     const swapped = [...lines];
     swapped[i] = `${m[1]}${m[2]}(${m[4]}, ${m[3]})`;
-    const r = db.query(swapped.join("\n"));
+    const r = await db.query(swapped.join("\n"));
     if (r.status === "ok" && judge(item, ref, r.response).correct) fixed.push({ predicate: m[2], line: i + 1 });
   }
   return fixed;
@@ -219,7 +219,7 @@ function combinations(xs, k) {
   return xs.flatMap((x, i) => combinations(xs.slice(i + 1), k - 1).map((rest) => [x, ...rest]));
 }
 
-function classifyValidWrong(item, ref, gen, dsl, db, ctx) {
+async function classifyValidWrong(item, ref, gen, dsl, db, ctx) {
   const keys = item.key || ref.variables;
   const v = judge(item, ref, gen);
   if (v.orderWrong) return { category: "wrong_ordering", rule: "right rows, wrong order on the orderBy column", evidence: { orderBy: item.orderBy } };
@@ -245,7 +245,7 @@ function classifyValidWrong(item, ref, gen, dsl, db, ctx) {
       evidence: { missing: missingPreds, used: genPreds, extra: genPreds.filter((p) => !predicatesIn(item.reference).includes(p)) },
     };
 
-  const swaps = swapProbe(item, ref, dsl, db);
+  const swaps = await swapProbe(item, ref, dsl, db);
   if (swaps.length) return { category: "wrong_argument_order", rule: "swapping one pattern's arguments makes the answer correct (BeingDB re-run)", evidence: { swaps } };
 
   const refC = constantsOf(refParsed);
@@ -297,7 +297,7 @@ function classifyValidWrong(item, ref, gen, dsl, db, ctx) {
 }
 
 // null = correct. `final` selects the name for invalid queries.
-export function classifyAttempt(item, ref, attempt, db, ctx, { final }) {
+export async function classifyAttempt(item, ref, attempt, db, ctx, { final }) {
   if (!attempt) return { category: "runtime_model_failure", rule: "no model reply", evidence: {} };
   const reply = attempt.reply;
   if (!item.reference) {
@@ -477,7 +477,7 @@ function questionInfo(item) {
 
 async function referenceInfo(item, db) {
   if (!item.reference) return { ref: null, info: null };
-  const r = referenceResult(item, db);
+  const r = await referenceResult(item, db);
   const ref = r.response;
   const keys = item.key || ref.variables;
   return {
@@ -497,13 +497,13 @@ async function referenceInfo(item, db) {
 // run: the object returned by pipeline.ask() (attempts with full BeingDB responses).
 export async function analyseQuestion({ item, run, db, schema, ctx }) {
   const { ref, info } = await referenceInfo(item, db);
-  const legacy = scoreItem(item, run, db);
+  const legacy = await scoreItem(item, run, db);
   const attempts = [];
   for (const [i, a] of run.attempts.entries()) attempts.push(await serialiseAttempt(a, i, item, ref));
   const first = run.attempts[0];
   const last = run.attempts.at(-1);
-  const failure = classifyAttempt(item, ref, last, db, ctx, { final: true });
-  const firstAttemptFailure = classifyAttempt(item, ref, first, db, ctx, { final: false });
+  const failure = await classifyAttempt(item, ref, last, db, ctx, { final: true });
+  const firstAttemptFailure = await classifyAttempt(item, ref, first, db, ctx, { final: false });
   const llm = run.attempts.map((a) => a.llmMs);
   return {
     question: questionInfo(item),

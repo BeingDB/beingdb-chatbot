@@ -1,21 +1,19 @@
 // node --test: schema context from declared predicate metadata (unit + linked WASM).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { buildSchema } from "../src/schema.js";
-import { buildPrompt, repairMessage } from "../src/prompt.js";
-import { loadBeingDB } from "../eval/node-beingdb.mjs";
-
-// The WASM module initialises once per process, so the linked-build tests share one load.
-const linked = loadBeingDB();
+import { buildPrompt, buildRules, PROMPT_VERSION, repairMessage } from "../src/prompt.js";
+import { loadBeingDB, chatbot } from "../eval/node-beingdb.mjs";
 
 const atom = (value) => ({ type: "atom", value });
 const arg = (position, extra = {}) => ({ position, types: ["atom"], ...extra });
 
-// A stand-in for wrapBeingDB(...) over a few facts; answers "find ... where p(Vars)".
+// A stand-in for BeingDB over a few facts; answers "find ... where p(Vars)".
 function fakeDb(predicates, facts) {
   return {
-    predicates: () => ({ predicates, environmentFingerprint: "sha256:test", languageVersion: "beingdb-dsl/1" }),
-    query(dsl) {
+    predicates: async () => ({ predicates, environmentFingerprint: "sha256:test", languageVersion: "beingdb-dsl/1" }),
+    async query(dsl) {
       const [, name, vars] = dsl.match(/([a-z_]+)\(([^)]*)\)/);
       const vs = vars.split(", ");
       const results = (facts[name] || []).map((f) => Object.fromEntries(vs.map((v, i) => [v, atom(f[i])])));
@@ -51,8 +49,8 @@ const plain = () => [
   pred("sold_at", [arg(0), arg(1)]),
 ];
 
-test("without declarations the schema text is unchanged", () => {
-  const s = buildSchema(fakeDb(plain(), facts));
+test("without declarations the schema text is unchanged", async () => {
+  const s = await buildSchema(fakeDb(plain(), facts));
   assert.ok(s.text.startsWith("Main predicates, with argument roles and a real example fact:\n"));
   assert.match(s.text, /^created_by\(Work, Person\) {2}e\.g\. created_by\(work_0, person_0\)$/m);
   assert.match(s.text, /^\(Thing, Thing2\): rented_by, sold_at$/m);
@@ -61,7 +59,7 @@ test("without declarations the schema text is unchanged", () => {
   assert.equal(s.stats.described, 0);
 });
 
-test("declared roles win over inferred ones; descriptions only on main predicates", () => {
+test("declared roles win over inferred ones; descriptions only on main predicates", async () => {
   const preds = plain();
   const by = Object.fromEntries(preds.map((p) => [p.name, p]));
   by.created_by.arguments = [arg(0, { role: "Work" }), arg(1, { role: "Artist" })];
@@ -70,7 +68,7 @@ test("declared roles win over inferred ones; descriptions only on main predicate
   by.made_at.arguments = [arg(0), arg(1, { role: "Location" })];
   by.rented_by.arguments = [arg(0, { role: "Work" }), arg(1, { role: "Renter" })];
   by.rented_by.description = "Relates a work to whoever rented it.";
-  const s = buildSchema(fakeDb(preds, facts));
+  const s = await buildSchema(fakeDb(preds, facts));
 
   assert.ok(s.text.startsWith("Main predicates, with argument roles, a description and a real example fact:\n"));
   assert.match(
@@ -88,14 +86,26 @@ test("declared roles win over inferred ones; descriptions only on main predicate
   assert.deepEqual([s.stats.described, s.stats.describedInText, s.stats.declaredRoles], [2, 1, 3]);
 });
 
-test("linked beingdb-wasm: annotations reach the system prompt and repairs", async () => {
-  const { db } = await linked;
-  const meta = db.predicates();
+test("REWIND's rules are the ones its benchmark results were measured with", () => {
+  const sha256 = createHash("sha256").update(buildRules(chatbot.terms)).digest("hex");
+  // config.prompt.sha256.rules of a benchmark run. If this changes, bump PROMPT_VERSION and run the benchmark.
+  assert.deepEqual([PROMPT_VERSION, sha256], ["nl2dsl-prompt/run14", "4d39ac12362a65f1e1e458038d92a4291dcdb06a89a503ed28fa262a66f6e59c"]);
+});
+
+test("without terms the rules name no dataset's predicates", () => {
+  const rules = buildRules();
+  assert.doesNotMatch(rules, /undefined|created_by|duration_minutes/);
+  assert.match(rules, /amount\(Item, Amount\), not amount\(_, Amount\)/);
+});
+
+test("the pinned dataset's annotations reach the system prompt and repairs", async () => {
+  const { db } = await loadBeingDB();
+  const meta = await db.predicates();
   assert.ok(meta.predicates.filter((p) => p.description).length > 100, "runtime exposes descriptions");
   assert.ok(meta.predicates.every((p) => p.arguments.every((a) => a.role)), "runtime exposes roles");
 
-  const schema = buildSchema(db);
-  const prompt = buildPrompt(schema);
+  const schema = await buildSchema(db);
+  const prompt = buildPrompt(schema, chatbot);
   const line = prompt.system.split("\n").find((l) => l.startsWith("created_by("));
   assert.equal(
     line,
@@ -105,7 +115,7 @@ test("linked beingdb-wasm: annotations reach the system prompt and repairs", asy
   // The interactive page, eval page and benchmark all send prompt.messages(question).
   assert.equal(prompt.messages("q")[0].content, prompt.system);
 
-  const bad = db.query("find W\nwhere\n  created_bi(W, A)");
+  const bad = await db.query("find W\nwhere\n  created_bi(W, A)");
   assert.equal(bad.status, "invalid");
   const repair = repairMessage(bad.response, schema);
   assert.match(repair.text, /created_by\(Work, Artist\): Relates a work to the artist/);

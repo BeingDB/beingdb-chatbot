@@ -53,14 +53,15 @@ export function judge(item, ref, gen) {
 
 // Run the reference (and any alternatives); the response carries the
 // alternative responses so judge() can use them.
-export function referenceResult(item, db) {
-  const run = db.query(item.reference);
+export async function referenceResult(item, db) {
+  const run = await db.query(item.reference);
   if (run.status !== "ok") throw new Error(`reference ${item.id} is not valid: ${JSON.stringify(run.response)}`);
-  const alternatives = (item.alternatives || []).map((dsl, i) => {
-    const r = db.query(dsl);
+  const alternatives = [];
+  for (const [i, dsl] of (item.alternatives || []).entries()) {
+    const r = await db.query(dsl);
     if (r.status !== "ok") throw new Error(`alternative ${i + 1} of ${item.id} is not valid: ${JSON.stringify(r.response)}`);
-    return r.response;
-  });
+    alternatives.push(r.response);
+  }
   return { ...run, response: alternatives.length ? { ...run.response, alternatives } : run.response };
 }
 
@@ -86,7 +87,7 @@ export function constantsIn(dsl) {
 
 // Diagnose a valid-but-wrong query. The argument-order probe swaps each
 // binary pattern in turn and asks BeingDB whether that makes it correct.
-function diagnose(item, ref, genRun, dsl, db) {
+async function diagnose(item, ref, genRun, dsl, db) {
   if (!item.predicates.every((p) => predicatesIn(dsl).includes(p))) return "wrong predicate";
   const lines = dsl.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -94,7 +95,7 @@ function diagnose(item, ref, genRun, dsl, db) {
     if (!m) continue;
     const swapped = [...lines];
     swapped[i] = `${m[1]}${m[2]}(${m[4]}, ${m[3]})`;
-    const r = db.query(swapped.join("\n"));
+    const r = await db.query(swapped.join("\n"));
     if (r.status === "ok" && judge(item, ref, r.response).correct) return `argument order (${m[2]})`;
   }
   const missing = [...constantsIn(item.reference)].filter((c) => !constantsIn(dsl).has(c));
@@ -105,7 +106,7 @@ function diagnose(item, ref, genRun, dsl, db) {
   return "other (join/semantics)";
 }
 
-export function scoreItem(item, run, db) {
+export async function scoreItem(item, run, db) {
   const first = run.attempts[0];
   const last = run.attempts.at(-1);
   const s = { id: item.id, level: item.level, tags: item.tags, supported: !!item.reference, outcome: run.outcome, repairs: run.repairs };
@@ -116,7 +117,7 @@ export function scoreItem(item, run, db) {
     if (!s.correct) s.failure = run.outcome === "ok" ? "fabricated a query" : "no valid query (not flagged unsupported)";
     return s;
   }
-  const ref = referenceResult(item, db).response;
+  const ref = (await referenceResult(item, db)).response;
   const verdict = (a) => (a && a.db && a.db.status === "ok" ? judge(item, ref, a.db.response) : { correct: false });
 
   s.firstValid = first.db?.status === "ok";
@@ -134,7 +135,7 @@ export function scoreItem(item, run, db) {
     else if (!s.finalValid) {
       const errs = last.db?.response?.errors?.map((e) => e.code) || [last.reply.error || last.db?.response?.error?.code];
       s.failure = `invalid (${[...new Set(errs)].join(", ")})`;
-    } else s.failure = diagnose(item, ref, last.db.response, dsl, db);
+    } else s.failure = await diagnose(item, ref, last.db.response, dsl, db);
   }
   return s;
 }

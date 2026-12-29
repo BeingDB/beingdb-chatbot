@@ -59,7 +59,7 @@ test("the repair policy is resolved from the CLI and recorded in run.json and su
   const { pipelineConfig, DEFAULTS } = await import("../scripts/lib/runner.mjs");
   const { policyOf } = await import("../scripts/lib/summary.mjs");
   assert.equal(toOptions({}).repairPolicy, undefined);
-  assert.equal(DEFAULTS.repairPolicy, "model");
+  assert.equal(DEFAULTS.repairPolicy, "proven-only");
   assert.equal(toOptions({ "db-guided-repair": true }).repairPolicy, "db-guided");
   assert.equal(toOptions({ "repair-policy": "proven-only" }).repairPolicy, "proven-only");
   assert.equal(toOptions({ "repair-policy": "db-guided", "db-guided-repair": true }).repairPolicy, "db-guided");

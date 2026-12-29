@@ -26,7 +26,7 @@ for (const p of paths) {
   const m = run.meta;
   const host = m.environment?.observed?.host;
   const gpu = m.environment?.observed?.browser?.webgpu?.adapter?.info;
-  const repo = m.provenance?.repositories?.["beingdb-webllm"];
+  const repo = m.provenance?.repositories?.["beingdb-chatbot"] ?? m.provenance?.repositories?.["beingdb-webllm"];
   for (const r of run.records) {
     const first = r.attempts[0];
     const ev = r.schemaEvidence;

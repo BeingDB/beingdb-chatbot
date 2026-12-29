@@ -84,11 +84,11 @@ with the same options minus `--model`.
 
 The bare form, `npm run benchmark -- --model <MODEL-ID>`, uses the historical
 baseline question file. That file is pinned to the pre-annotation pack, so it
-stops as `incompatible` with the current `beingdb-wasm`, by design.
+stops as `incompatible` with the current data, by design.
 
 `eval/eval.html` (served by `npm run serve`) runs the original 50 questions
-interactively in the page and saves a report to `eval/results/`. It uses the
-`model` repair policy and `eval/questions.json`; use it for exploring, and
+interactively in the page and saves a report to `eval/results/`. It uses
+`eval/questions.json`; use it for exploring, and
 `npm run benchmark` for comparisons.
 
 ## Reference model and reference condition
@@ -105,8 +105,8 @@ The **reference condition** is everything besides the model and machine:
 | | |
 |---|---|
 | Questions | `eval/questions-v4.json` (66 items) |
-| Data | the REWIND export and BeingDB runtime linked from `beingdb-wasm` |
-| Prompt and grammar | the current `src/prompt.js` and `src/grammar.js`, built from the predicate declarations |
+| Data | the pinned REWIND dataset in `eval/datasets/rewind-interviews/`, and the installed `beingdb-wasm` |
+| Prompt and grammar | the current `src/prompt.js` and `src/grammar.js`, the predicate declarations, and the dataset's `chatbot.json` (`terms` and `examples`) |
 | Repair policy | `proven-only`, also the chatbot's default |
 | Decoding | defaults: greedy first attempt; repairs at temperature 0.7, seed 1; 200 max tokens; repetition penalty 1; at most 2 model repairs |
 
@@ -208,7 +208,7 @@ candidates are listed in [`eval/models/benchmark-models.json`](../eval/models/be
 
 **Provenance.** Every report records:
 
-- commits and dirty state of `beingdb-webllm`, `beingdb-wasm` and `beingdb`;
+- the commit and dirty state of this repository;
 - WASM, data and question-suite hashes, and the BeingDB data fingerprint;
 - prompt and grammar hashes;
 - the WebLLM version;
@@ -293,7 +293,7 @@ Before any question runs:
 | Check | Source | Failure status |
 |---|---|---|
 | model id in the installed WebLLM registry | Node | setup error (exit 64) |
-| vendor links present (`npm run link`) | Node | setup error |
+| runtime, WebLLM and dataset installed (`npm install`) | Node | setup error |
 | `navigator.gpu`, adapter returned | page | `incompatible` (exit 2) |
 | adapter is not a fallback/software renderer (`isFallbackAdapter`, SwiftShader/llvmpipe names) | page | `incompatible` unless `--allow-software-gpu` |
 | `shader-f16` present when the model is `q?f16` | page | `incompatible` |
@@ -414,12 +414,13 @@ environment   { observed { host (Node: OS, CPU, RAM, hardware model, power),
                            browser (navigator + WebGPU adapter info/features/limits),
                            chromeGpu (chrome://gpu feature status + GPU/driver rows) } }
 compatibility { ok, checks [...], model { vramRequiredMB, lowResourceRequired, requiredFeatures, overrides } }
-provenance    { repositories { beingdb-webllm, beingdb-wasm, beingdb: {commit, branch, describe, commitDate,
+provenance    { repositories { beingdb-chatbot: {commit, branch, describe, commitDate,
                 remote, dirty, changedFiles, diffSha256} },
-                artefacts { beingdbWasmRuntime ("prebuilt" | "build"), beingdbWasmPrebuilt (prebuilt/runtime.json:
-                            beingdb commit, sources, toolchain), wasm loader/module/data sha256,
-                            rewindDataMeta (fingerprint, counts, facts and BeingDB commits) },
-                packages { @mlc-ai/web-llm, playwright-core }, node }
+                artefacts { beingdbWasm (the installed runtime.json: BeingDB version and commit, toolchain,
+                            file checksums), dataset (manifest.json: version, checksum, fingerprint, source commit) },
+                packages { beingdb-wasm, @mlc-ai/web-llm, playwright-core }, node }
+                (before December 2026: repositories beingdb-webllm, beingdb-wasm and beingdb, and artefacts
+                beingdbWasmRuntime, beingdbWasmPrebuilt, rewindDataMeta and sha256 values)
 beingdb       { predicates, facts, environmentFingerprint, languageVersion, timings }
 warnings      [...]
 summary       headline numbers (the full summary is summary.json)

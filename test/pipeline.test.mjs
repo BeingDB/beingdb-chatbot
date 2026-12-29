@@ -1,17 +1,17 @@
-// node --test: the question pipeline, with scripted model replies over the linked beingdb-wasm.
+// node --test: the question pipeline, with scripted model replies over the pinned REWIND data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ask, MAX_DETERMINISTIC_PASSES } from "../src/pipeline.js";
 import { buildSchema } from "../src/schema.js";
 import { buildPrompt } from "../src/prompt.js";
-import { loadBeingDB } from "../eval/node-beingdb.mjs";
+import { loadBeingDB, chatbot } from "../eval/node-beingdb.mjs";
 import { scoreItem } from "../eval/src/score.js";
 import { buildGrammar } from "../src/grammar.js";
 
 const { db } = await loadBeingDB();
-const schema = buildSchema(db);
-const prompt = buildPrompt(schema);
+const schema = await buildSchema(db);
+const prompt = buildPrompt(schema, chatbot);
 
 // A generator that replays fixed replies and records every request.
 function scripted(replies) {
@@ -37,11 +37,18 @@ function counting(inner = db) {
   };
 }
 
+// Runs the "model" policy unless told otherwise.
 const run = (replies, { db: inner, ...opts } = {}) => {
   const generator = scripted(replies);
   const cdb = counting(inner);
-  return ask({ question: "q", generator, db: cdb, schema, prompt, ...opts }).then((r) => ({ r, generator, n: cdb.n }));
+  const policy = opts.dbGuided ? {} : { repairPolicy: "model" };
+  return ask({ question: "q", generator, db: cdb, schema, prompt, ...policy, ...opts }).then((r) => ({ r, generator, n: cdb.n }));
 };
+
+test("the default policy is the chatbot's, proven-only", async () => {
+  const r = await ask({ question: "q", generator: scripted(["find Work\nwhere\n  made_at(Work, oval_house)"]), db, schema, prompt });
+  assert.equal(r.pipeline.repairPolicy, "proven-only");
+});
 
 test("a correct candidate costs one model call in both conditions", async () => {
   const q = "find Work\nwhere\n  made_at(Work, oval_house)";
@@ -59,28 +66,27 @@ test("a correct candidate costs one model call in both conditions", async () => 
 
 // The current suite (v4, over the linked data): counts (c), contains (s) and aggregates (a).
 const suite = new Map(JSON.parse(readFileSync("eval/questions-v4.json", "utf8")).items.map((i) => [i.id, i]));
+const isCorrect = async (id, r) => (await scoreItem(suite.get(id), r, db)).correct;
 
 test("a count query runs end to end and scores against the current suite", async () => {
-  const c01 = suite.get("c01");
   for (const repairPolicy of ["model", "db-guided", "proven-only"]) {
     // Variable names are free: count(W) matches the reference's count(Work).
     const { r } = await run(["find count(W)\nwhere\n  created_by(W, george_barber)"], { repairPolicy });
     assert.equal(r.outcome, "ok", repairPolicy);
-    assert.equal(scoreItem(c01, r, db).correct, true, repairPolicy);
+    assert.equal(await isCorrect("c01", r), true, repairPolicy);
   }
   // Listing the works is not an answer to "how many".
   const { r } = await run(["find Work\nwhere\n  created_by(Work, george_barber)"]);
-  assert.equal(scoreItem(c01, r, db).correct, false);
+  assert.equal(await isCorrect("c01", r), false);
   // A zero count from a misspelling is invalid as an answer.
   const { r: zero } = await run(["find count(W)\nwhere\n  created_by(W, george_barbr)"]);
-  assert.equal(scoreItem(c01, zero, db).correct, false);
+  assert.equal(await isCorrect("c01", zero), false);
 });
 
 test("a contains query runs end to end and scores against the current suite", async () => {
-  const s02 = suite.get("s02");
   const { r } = await run(['find distinct W\nwhere\n  created_by(W, _)\n  W contains "TAPE"'], { repairPolicy: "proven-only" });
   assert.equal(r.outcome, "ok");
-  assert.equal(scoreItem(s02, r, db).correct, true);
+  assert.equal(await isCorrect("s02", r), true);
   assert.match(buildGrammar(schema.meta), /\| var " contains " string$/m);
 });
 
@@ -106,7 +112,7 @@ test("db-guided: a provably empty zero count goes back to the model like an empt
   assert.match(r.attempts[0].feedback, /returned no rows, because:/);
   assert.match(r.attempts[0].feedback, /george_barbr/);
   assert.equal(r.attempts[1].reply.dsl, good);
-  assert.equal(scoreItem(suite.get("c01"), r, db).correct, true);
+  assert.equal(await isCorrect("c01", r), true);
 });
 
 test("the grammar allows count, sum, avg, min and max in find and order by", () => {
@@ -128,11 +134,11 @@ test("aggregate queries run end to end and score against the current suite", asy
   ]) {
     const { r } = await run([dsl], { repairPolicy: "proven-only" });
     assert.equal(r.outcome, "ok", id);
-    assert.equal(scoreItem(suite.get(id), r, db).correct, true, id);
+    assert.equal(await isCorrect(id, r), true, id);
   }
   // The latest year as a plain column is not the earliest-per-artist answer.
   const { r } = await run(["find max(Y)\nwhere\n  year_created(W, Y)"]);
-  assert.equal(scoreItem(suite.get("a03"), r, db).correct, false);
+  assert.equal(await isCorrect("a03", r), false);
 });
 
 test("a proven argument swap is applied without a model repair", async () => {

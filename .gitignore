@@ -1,5 +1,4 @@
 node_modules/
-vendor/
 dist/
 # Benchmark results are local to each machine: npm run benchmark writes them here.
 eval/results/

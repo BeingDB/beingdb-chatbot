@@ -37,7 +37,7 @@ export const OPTIONS = {
   help: { type: "boolean", short: "h" },
 };
 
-export const HELP = `Options (defaults reproduce the run-8 baseline configuration):
+export const HELP = `Options:
   --model <id>              WebLLM prebuilt model id (required; list: npm run models)
   --runs <n>                repeat the whole evaluation n times with the loaded model [${DEFAULTS.runs}]
   --machine "<label>"       your description of the machine, e.g. "MacBook Pro M4 Max 64GB"

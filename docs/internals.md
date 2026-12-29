@@ -1,17 +1,19 @@
-# beingdb-webllm internals
+# beingdb-chatbot internals
 
 Technical notes and the experiment log. See the [README](../README.md) for usage.
+The repository was called `beingdb-webllm` until December 2026, and the log uses that name.
 
 ## Execution path
 
 ```
 index.html / eval/eval.html
-  src/beingdb.js    loads vendor/beingdb-wasm/main.bc.wasm.js + rewind.browser.json -> BeingDB.load
-  src/schema.js     BeingDB.predicates() + BeingDB queries -> schema text, signatures
-  src/grammar.js    BeingDB.predicates() -> xgrammar EBNF for the reply
-  src/prompt.js     rules + schema + few-shot turns; parse reply; repair message
+  src/beingdb.js    beingdb-wasm's createBeingDB(), chatbot.json, and the dataset its manifest names
+  src/schema.js     predicates() + BeingDB queries -> schema text, signatures
+  src/grammar.js    predicates() -> xgrammar EBNF for the reply
+  src/prompt.js     rules + schema + chatbot.json's examples; parse reply; repair message
   src/generator.js  WebLLM engine (the only model-specific module)
-  src/pipeline.js   ask(): generate -> BeingDB.query -> bounded repair
+  src/pipeline.js   ask(): generate -> BeingDB diagnose/query -> bounded repair
+  src/guard.js      chatbot only: is the question on topic, and does the query name only what it asks
   src/answer.js     chatbot only: rows -> model-written sentence -> check (not used by the benchmark)
   eval/src/score.js compare BeingDB results of generated vs reference queries (evaluation only)
 ```
@@ -23,41 +25,27 @@ be a new `generator.js`. BeingDB integration does not depend on the model.
 `eval/benchmark.html` (driven by `npm run benchmark`) uses the same modules plus
 `eval/src/analysis.js`; see [benchmarking.md](benchmarking.md).
 
-## Consuming beingdb-wasm
+## Runtime and data
 
-`npm run link` creates symlinks (nothing is copied):
+`beingdb-wasm` is an npm dependency on a release archive, so `package-lock.json` pins
+its checksum. The pages import it and WebLLM by package name: an import map in each
+page points to `runtime/` and `vendor/web-llm/`, and Node resolves the same names in
+`node_modules/`. A built site has copies of both; `npm run serve` maps those folders to
+`node_modules/` and `data/` to `eval/datasets/rewind-interviews/`.
 
-- `vendor/beingdb-wasm/`, a directory of links into `beingdb-wasm`'s committed
-  artefacts, so the loader, its `.wasm` and the data sit side by side:
-  `main.bc.wasm.js` and `main.bc.wasm.assets` (one release `.wasm` module)
-  from `prebuilt/`, `runtime.json` (`prebuilt/runtime.json`),
-  `rewind.browser.json` and `rewind.browser.meta.json` from `data/`. The
-  script checks the files against `runtime.json` and the metadata first.
-  `beingdb-wasm`'s own tests run the same prebuilt runtime against the native
-  goldens and fail if it is stale, so no OCaml toolchain is needed here.
-- With `--build`: `vendor/beingdb-wasm -> ../../beingdb-wasm/_build/default/web`
-  instead, a local release build (`main.bc.wasm.js`, one `.wasm` module,
-  `rewind.browser.json`), for changing BeingDB itself. The script refuses a dev
-  build (more than one `.wasm`), which Safari cannot load.
-- `vendor/web-llm -> ../node_modules/@mlc-ai/web-llm/lib` (self-contained ES module).
+`scripts/dataset.mjs` compiles a dataset repository into an export and `manifest.json`,
+and `scripts/build.mjs` adds the page and checks `chatbot.json` against the facts.
+Both need the exact BeingDB version in the installed runtime, because fact IDs, and so
+the checksum, can differ between versions.
 
-The browser API used is exactly the one `beingdb-wasm` documents:
-`window.onBeingDBReady`, `BeingDB.load(text)`, `BeingDB.query(dsl)`,
-`BeingDB.predicates()`. It was sufficient:
+`eval/datasets/rewind-interviews/` is the pinned dataset for the tests and benchmark,
+built from the commit in its `manifest.json`. CI rebuilds it from that commit and
+compares. To update it, and then the question set's `environmentFingerprint` if it
+changed:
 
-- `predicates()` returns name, arity, per-position observed types, fact
-  counts and example facts, plus any author declarations from the pack:
-  `description`, and `role`/`semanticType` per argument (the same JSON as native
-  `GET /predicates?detailed=true`). Before `beingdb-wasm` d88657a the browser
-  runtime dropped the declarations, so they never reached the prompt.
-- There is no separate validate call, and none is needed: `query()` returns
-  `{"valid": false, "errors": [...]}` (with codes, line numbers and, for unknown
-  predicates, ranked suggestions) before executing anything, and executing a
-  valid Rewind query takes about a millisecond.
-
-The Node tools (`eval/node-beingdb.mjs`) load the same symlinked build. The
-wasm_of_ocaml loader looks for its assets next to `require.main`, so the ESM
-loader sets `process.mainModule` to the loader's path first.
+```sh
+npm run dataset -- build ../beingdb-rewind-interviews --out eval/datasets/rewind-interviews
+```
 
 ## Schema context
 
@@ -91,10 +79,10 @@ Print the exact prompt with `node eval/show-prompt.mjs [--grammar]`.
 
 ## Prompt
 
-System message: short rules (below) followed by the schema. Then 15 example
-question/answer pairs as chat turns (twelve queries, three `UNSUPPORTED`), all
-over real Rewind data and checked by `npm run check-eval`; none is an
-evaluation question. About 3,050 prompt tokens in total with the cleaned pack (Llama 3.2 3B tokenizer; 2,921 with the v3 data, about 2,860 in prompt run 13, 2,520 in prompt run 9 with nine examples, 1,940 in prompt run 8, before the pack declared roles and descriptions).
+System message: short rules (below) followed by the schema, then the worked examples
+from the dataset's `chatbot.json` as chat turns. REWIND has 15 (twelve queries, three
+`UNSUPPORTED`), checked by `npm run check-eval`; none is an
+evaluation question. About 3,050 prompt tokens in total with the cleaned pack (Llama 3.2 3B tokenizer, prompt run14; 2,921 with the v3 data, about 2,860 in prompt run 13, 2,520 in prompt run 9 with nine examples, 1,940 in prompt run 8, before the pack declared roles and descriptions).
 
 ```
 You translate questions about a BeingDB database into BeingDB queries.
@@ -120,7 +108,9 @@ where
 - Counting is always allowed. Only questions that need arithmetic (subtract, divide, percentages) or a condition on a count or total ("artists with more than five works") are unsupported.
 ```
 
-(Prompt run14. In run 13 the second sentence of the opening read "If the predicates
+(Prompt run14, for REWIND. The names in it come from `terms` in REWIND's
+`chatbot.json`; without `terms`, `buildRules()` uses general ones.
+In run 13 the second sentence of the opening read "If the predicates
 below cannot answer the question, reply UNSUPPORTED: <reason>." and the last rule
 read "Queries cannot do arithmetic (subtract, divide, percentages) or filter on a
 count or total: such questions are unsupported."; Llama 3.2 3B then gave "Queries
@@ -207,8 +197,8 @@ is in BeingDB (`Query_diagnostics`, exposed by beingdb-wasm as
 - UNSUPPORTED stays allowed when BeingDB shows the data cannot hold the
   answer: an unknown constant, a constant not at its argument, or a
   comparison no stored value can satisfy.
-- Without the flag, `repairMessage` produces run 9's text byte for byte.
-  `test/pipeline.test.mjs` replays Run 9's recorded replies to check this.
+- With the `model` policy, `repairMessage` produces run 9's text byte for byte.
+  `test/replay.test.mjs` replays Run 9's recorded replies to check this.
 
 Each question record gains `efficiency` (calls, BeingDB time, proven repairs,
 diagnostic codes and the path taken), and each attempt gains `guided` (every

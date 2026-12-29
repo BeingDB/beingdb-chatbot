@@ -1,31 +1,19 @@
-// Load the linked beingdb-wasm runtime (prebuilt by default) and the Rewind export in Node (no model).
-// Used by the reference checker/scorer; the browser app loads the same artefacts.
+// Load the BeingDB runtime and a dataset in Node (no model).
 // dataFile loads another export instead (.json or .json.gz), e.g. a pinned
 // older revision for tests that replay recorded runs.
-import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { wrapBeingDB } from "../src/beingdb.js";
+import { gunzipSync } from "node:zlib";
+import { createBeingDB } from "beingdb-wasm";
+import { datasetDir } from "../scripts/lib/server.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-export const wasmDir = path.resolve(here, "../vendor/beingdb-wasm");
+const readJson = (name) => JSON.parse(readFileSync(path.join(datasetDir, name), "utf8"));
+export const manifest = readJson("manifest.json");
+export const chatbot = readJson("chatbot.json");
 
-function readExport(file) {
-  const bytes = readFileSync(file);
-  return (file.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
-}
-
-export function loadBeingDB({ dataFile = path.join(wasmDir, "rewind.browser.json") } = {}) {
-  return new Promise((resolve, reject) => {
-    globalThis.onBeingDBReady = (BeingDB) => {
-      const summary = JSON.parse(BeingDB.load(readExport(dataFile)));
-      if (summary.error) reject(new Error(summary.error.message));
-      else resolve({ BeingDB, db: wrapBeingDB(BeingDB), summary });
-    };
-    // In Node the wasm_of_ocaml loader resolves its assets next to require.main.
-    process.mainModule = { filename: path.join(wasmDir, "main.bc.wasm.js") };
-    createRequire(import.meta.url)(path.join(wasmDir, "main.bc.wasm.js"));
-  });
+export async function loadBeingDB({ dataFile = path.join(datasetDir, manifest.export.file) } = {}) {
+  const bytes = readFileSync(dataFile);
+  const db = await createBeingDB();
+  const summary = await db.load((dataFile.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8"));
+  return { db, summary };
 }

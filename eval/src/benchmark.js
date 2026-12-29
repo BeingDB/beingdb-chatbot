@@ -5,7 +5,8 @@ import { setupDatabase } from "../../src/setup.js";
 import { WebLLMGenerator, prebuiltModels } from "../../src/generator.js";
 import { ask } from "../../src/pipeline.js";
 import { analyseQuestion, analyseError, buildAnalysisContext, sha256 } from "./analysis.js";
-import { EXAMPLES, RULES, PROMPT_VERSION } from "../../src/prompt.js";
+import { PROMPT_VERSION, exampleReply } from "../../src/prompt.js";
+import { loadConfig } from "../../src/beingdb.js";
 import { collectEnvironment } from "../../src/environment.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,22 +33,23 @@ const hiddenMs = () => hiddenTotal + (hiddenSince !== null ? performance.now() -
 
 const state = {};
 const ready = (async () => {
-  const { db, summary, timings, schema, prompt } = await setupDatabase(log);
+  const config = await loadConfig();
+  const { db, summary, manifest, timings, schema, prompt } = await setupDatabase(log, config);
   const t = performance.now();
-  const ctx = buildAnalysisContext(db, schema);
+  const ctx = await buildAnalysisContext(db, schema);
   timings.analysisContextMs = performance.now() - t;
-  Object.assign(state, { db, dbSummary: summary, dbTimings: timings, schema, prompt, ctx });
+  Object.assign(state, { db, dbSummary: summary, manifest, dbTimings: timings, schema, prompt, ctx, examples: config.examples });
 })();
 
 async function promptInfo() {
-  const { prompt, schema } = state;
+  const { prompt, schema, examples } = state;
   return {
     version: PROMPT_VERSION,
     chars: prompt.chars,
-    fewShotExamples: EXAMPLES.length,
+    fewShotExamples: examples.length,
     sha256: {
-      rules: await sha256(RULES),
-      examples: await sha256(JSON.stringify(EXAMPLES)),
+      rules: await sha256(prompt.rules),
+      examples: await sha256(JSON.stringify(examples)),
       schemaText: await sha256(schema.text),
       systemPrompt: await sha256(prompt.system),
       messages: await sha256(JSON.stringify(prompt.messages("<question>"))),
@@ -55,7 +57,7 @@ async function promptInfo() {
       fixGrammar: await sha256(prompt.fixFormat.grammar),
     },
     schemaStats: schema.stats,
-    text: { system: prompt.system, examples: EXAMPLES, grammar: prompt.format.grammar, fixGrammar: prompt.fixFormat.grammar },
+    text: { system: prompt.system, examples, grammar: prompt.format.grammar, fixGrammar: prompt.fixFormat.grammar },
   };
 }
 
@@ -189,10 +191,11 @@ window.bench = {
   async smoke({ maxRepairs }) {
     const g = state.generator;
     const { prompt } = state;
-    const ex = EXAMPLES[0];
+    const ex = state.examples[0];
+    const expected = exampleReply(ex);
     let r;
     try {
-      r = await g.complete(prompt.messages(ex.q), prompt.format, { temperature: 0 });
+      r = await g.complete(prompt.messages(ex.question), prompt.format, { temperature: 0 });
     } catch (e) {
       return { ok: false, error: String(e.message || e) };
     }
@@ -201,21 +204,21 @@ window.bench = {
     // Repairs continue the conversation: each adds a reply (<= max_tokens) and ~50-150 feedback tokens.
     const needed = promptTokens === null ? null : promptTokens + (maxRepairs + 1) * g.options.maxTokens + maxRepairs * 150;
     const contextOk = contextWindow === null || contextWindow <= 0 || needed === null ? null : needed <= contextWindow;
-    return { ok: contextOk !== false, question: ex.q, reply: r.text, expected: ex.a, matchesExample: r.text.trim() === ex.a, usage: r.usage, ms: r.ms, contextWindow, estimatedTokensNeeded: needed, contextOk };
+    return { ok: contextOk !== false, question: ex.question, reply: r.text, expected, matchesExample: r.text.trim() === expected, usage: r.usage, ms: r.ms, contextWindow, estimatedTokensNeeded: needed, contextOk };
   },
 
   // Optional: also compile the repair grammar and run one more example so the
   // first timed question does not pay one-off costs.
   async warmup() {
     const g = state.generator;
-    const { prompt } = state;
+    const { prompt, examples } = state;
     const out = [];
-    for (const [ex, format, name] of [
-      [EXAMPLES[1], prompt.format, "query_or_unsupported"],
-      [EXAMPLES[2], prompt.fixFormat, "query_only"],
+    for (const [{ question }, format, name] of [
+      [examples[1] ?? examples[0], prompt.format, "query_or_unsupported"],
+      [examples[2] ?? examples[0], prompt.fixFormat, "query_only"],
     ]) {
-      const r = await g.complete(prompt.messages(ex.q), format, { temperature: 0 });
-      out.push({ question: ex.q, grammar: name, reply: r.text, ms: r.ms, usage: r.usage });
+      const r = await g.complete(prompt.messages(question), format, { temperature: 0 });
+      out.push({ question, grammar: name, reply: r.text, ms: r.ms, usage: r.usage });
     }
     return out;
   },

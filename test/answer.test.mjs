@@ -104,7 +104,8 @@ test("ignoredByQuery finds names and numbers in the question that the search doe
   assert.deepEqual(ignoredByQuery("Who funded Peter Donebauer?", "find F\nwhere\n  funded_by(peter_donebauer, F)"), []);
   assert.deepEqual(ignoredByQuery("Which works were created in 1979?", "find W\nwhere\n  year_created(W, @1979)"), []);
   assert.deepEqual(ignoredByQuery("Which works were created in 1979?", "find W\nwhere\n  year_created(W, @1980)"), ["1979"]);
-  assert.deepEqual(ignoredByQuery("Which artists were interviewed for Rewind?", "find A\nwhere\n  interviewed_artist(A)"), []);
+  assert.deepEqual(ignoredByQuery("Which artists were interviewed for Rewind?", "find A\nwhere\n  interviewed_artist(A)", ["Rewind interview chatbot"]), []);
+  assert.deepEqual(ignoredByQuery("Which artists were interviewed for Rewind?", "find A\nwhere\n  interviewed_artist(A)"), ["Rewind"]);
 });
 
 test("phraseAnswer does not call the model when the search ignores the question's names", async () => {

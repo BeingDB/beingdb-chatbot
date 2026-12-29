@@ -1,10 +1,10 @@
-// Model instructions: DSL rules + live schema + a few examples over real Rewind
-// data, and the decoding grammars. Model-agnostic: any WebLLM chat model can use it.
+// Model instructions: DSL rules + live schema + the examples in chatbot.json,
+// and the decoding grammars. Model-agnostic: any WebLLM chat model can use it.
 import { buildGrammar } from "./grammar.js";
 
 const UNSUPPORTED = "UNSUPPORTED: ";
 
-// Bump when RULES, EXAMPLES, the schema text, the grammar or the repair message change (benchmarks also record hashes).
+// Bump when the rules, the schema text, the grammar or the repair message change (benchmarks also record hashes).
 // run9: declared argument roles and descriptions from the pack (BeingDB annotations).
 // run12: count(Var) (BeingDB 0.3.0) and contains (0.4.0) in the rules, grammar and examples.
 // run13: sum/avg/min/max (BeingDB 0.5.0) in the rules, grammar and examples.
@@ -12,7 +12,20 @@ const UNSUPPORTED = "UNSUPPORTED: ";
 // the "studied at a college" example uses educated_at (pack v4 merged studied_at into it).
 export const PROMPT_VERSION = "nl2dsl-prompt/run14";
 
-export const RULES = `You translate questions about a BeingDB database into BeingDB queries.
+// What the rules use as illustrations; chatbot.json's "terms" replaces them with the dataset's own.
+export const DEFAULT_TERMS = {
+  kinds: "people, things, places and organisations",
+  names: "New York -> new_york",
+  pattern: "located_in(Thing, Place)",
+  item: "Item",
+  group: "Group",
+  amount: "amount(Item, Amount)",
+  limit: "people with more than five friends",
+};
+
+export function buildRules(terms = {}) {
+  const t = { ...DEFAULT_TERMS, ...terms };
+  return `You translate questions about a BeingDB database into BeingDB queries.
 BeingDB runs your query and returns the answer, so never answer from your own knowledge.
 Reply with only the query. If no predicate below records what the question asks about, reply ${UNSUPPORTED}<reason>. Check the predicate names and descriptions before you do.
 
@@ -23,49 +36,31 @@ where
   Var2 > @1980
 
 - One clause per line: a predicate from the list, or a comparison of a variable.
-- Capitalised words are variables. Names of people, works, places and organisations are lowercase atoms: Peter Donebauer -> peter_donebauer, the Tate -> tate.
-- Keep each predicate's argument order: the roles show what goes where, e.g. created_by(Work, Person).
+- Capitalised words are variables. Names of ${t.kinds} are lowercase atoms: ${t.names}.
+- Keep each predicate's argument order: the roles show what goes where, e.g. ${t.pattern}.
 - Use the same variable in two clauses to join them. Every find variable must be used in a clause.
 - Years are written @1979. Comparisons: =, !=, <, <=, >, >=, Y between @1975 and @1980.
 - "not" on its own line, followed by indented clauses, excludes matches. "optional" keeps rows with no match.
 - "order by Var ascending" only when the question asks for an order.
-- For "how many", count in the query: "find count(Work)" gives one number, "find Artist, count(Work)" one per artist, and "order by count(Work) descending" ranks them. count counts distinct values.
-- For totals, averages, earliest and latest, use sum(Var), avg(Var), min(Var), max(Var) the same way. Keep the thing being added up as a variable: duration_minutes(Work, Minutes), not duration_minutes(_, Minutes).
+- For "how many", count in the query: "find count(${t.item})" gives one number, "find ${t.group}, count(${t.item})" one per ${t.group.toLowerCase()}, and "order by count(${t.item}) descending" ranks them. count counts distinct values.
+- For totals, averages, earliest and latest, use sum(Var), avg(Var), min(Var), max(Var) the same way. Keep the thing being added up as a variable: ${t.amount}, not ${t.amount.replace(/\([^,]*/, "(_")}.
 - When the question gives only a word or part of a name, do not guess an atom or put the word in a clause: use a variable and add Var contains "word" (ignores case).
-- Counting is always allowed. Only questions that need arithmetic (subtract, divide, percentages) or a condition on a count or total ("artists with more than five works") are unsupported.`;
+- Counting is always allowed. Only questions that need arithmetic (subtract, divide, percentages) or a condition on a count or total ("${t.limit}") are unsupported.`;
+}
 
-// Real Rewind queries (checked by eval/check-references.mjs), none of them eval questions.
-export const EXAMPLES = [
-  { q: "Which works were made at Oval House?", a: "find Work\nwhere\n  made_at(Work, oval_house)" },
-  { q: "Who created Mandala?", a: "find Person\nwhere\n  created_by(mandala, Person)" },
-  { q: "What did Anna Ridley produce?", a: "find Work\nwhere\n  produced_by(Work, anna_ridley)" },
-  { q: "Which works were created from 1968 to 1972?", a: "find Work, Year\nwhere\n  year_created(Work, Year)\n  Year between @1968 and @1972" },
-  {
-    q: "List David Critchley's works with their year, newest first.",
-    a: "find Work, Year\nwhere\n  created_by(Work, david_critchley)\n  year_created(Work, Year)\norder by Year descending",
-  },
-  {
-    q: "Which works by Kevin Atherton have never been exhibited?",
-    a: "find Work\nwhere\n  created_by(Work, kevin_atherton)\n  not\n    exhibited_at(Work, _)",
-  },
-  { q: "How many works did David Hall create?", a: "find count(Work)\nwhere\n  created_by(Work, david_hall)" },
-  { q: "How many people were employed by Saint Martins?", a: "find count(Person)\nwhere\n  employed_by(Person, saint_martins)" },
-  { q: "How many collaborators did each person have?", a: "find Person, count(Other)\nwhere\n  collaborated_with(Person, Other)" },
-  { q: "When did David Critchley make his first work?", a: "find min(Year)\nwhere\n  created_by(Work, david_critchley)\n  year_created(Work, Year)" },
-  { q: "Who ran a cinema?", a: 'find Person, Activity\nwhere\n  ran(Person, Activity)\n  Activity contains "cinema"' },
-  { q: "Who studied at a college?", a: 'find Person, Institution\nwhere\n  educated_at(Person, Institution)\n  Institution contains "college"' },
-  { q: "What price did Tape Tape sell for?", a: `${UNSUPPORTED}No predicate records prices.` },
-  { q: "Where does Kevin Atherton live now?", a: `${UNSUPPORTED}No predicate records where people live.` },
-  { q: "How many years passed between David Hall's first and last works?", a: `${UNSUPPORTED}Queries cannot do arithmetic.` },
-];
+// A worked example's reply: { question, query } or { question, unsupported: reason }.
+export const exampleReply = (e) => e.query ?? `${UNSUPPORTED}${e.unsupported}`;
 
-export function buildPrompt(schema) {
-  const system = `${RULES}\n\n${schema.text}`;
-  const shots = EXAMPLES.flatMap((e) => [
-    { role: "user", content: e.q },
-    { role: "assistant", content: e.a },
+/** config: chatbot.json's { examples, terms }. */
+export function buildPrompt(schema, { examples, terms }) {
+  const rules = buildRules(terms);
+  const system = `${rules}\n\n${schema.text}`;
+  const shots = examples.flatMap((e) => [
+    { role: "user", content: e.question },
+    { role: "assistant", content: exampleReply(e) },
   ]);
   return {
+    rules,
     system,
     messages: (question) => [{ role: "system", content: system }, ...shots, { role: "user", content: question }],
     format: { type: "grammar", grammar: buildGrammar(schema.meta) },

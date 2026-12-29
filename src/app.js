@@ -1,18 +1,27 @@
 import { setupDatabase, setupModel, modelIsCached, CHAT_MODELS } from "./setup.js";
+import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
 import { displayValue, words, header, isAggregate, phraseAnswer, answerBlocks } from "./answer.js";
 import { checkRelevance, ungroundedConstants } from "./guard.js";
 import { isGpuLost } from "./errors.js";
 
-const TOPIC =
-  "REWIND, an archive of interviews with British and international video artists: the artists, their works and when they were made, " +
-  "exhibitions and venues, collaborators, funders, broadcasters, education and employment";
-const EXAMPLE_QUESTION = "Which works did Judith Goddard create?";
-
 const $ = (id) => document.getElementById(id);
 const log = (msg) => ($("log").textContent += msg + "\n");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// Everything specific to this chatbot: title, topic, suggestions and the model's worked examples.
+const config = await loadConfig().catch((e) => {
+  $("state").textContent = `Startup failed: ${e.message}`;
+  $("status-pill").textContent = "Error";
+  throw e;
+});
+const onTopic = config.examples.filter((e) => e.query !== undefined).map((e) => e.question);
+document.title = config.title;
+$("title").textContent = config.title;
+$("tagline").textContent = config.tagline;
+$("question").placeholder = config.placeholder;
+$("logo").textContent = config.title[0].toUpperCase();
 
 // The exact BeingDB rows, shown in the technical details.
 export function resultsTable(res) {
@@ -43,7 +52,7 @@ const hiddenIf = (i) => (i >= SHOWN ? " hidden data-extra" : "");
 
 export function friendlyAnswer(res, { intro: withIntro = true } = {}) {
   const n = res.results.length;
-  if (!n) return `<p>I couldn't find anything in the interview facts that matches that. Try rephrasing, or ask about something else.</p>`;
+  if (!n) return `<p>I couldn't find anything in the facts that matches that. Try rephrasing, or ask about something else.</p>`;
   const vars = res.variables;
   const noun = vars.length === 1 && !isAggregate(vars[0]) ? words(vars[0]) : "result";
   const things = (k) => `${k} ${k === 1 ? noun : plural(noun)}`;
@@ -109,13 +118,13 @@ function renderRun(run, phrased) {
           })</summary>${friendlyAnswer(res, { intro: false })}</details>`
         : friendlyAnswer(res)
       : run.outcome === "unsupported"
-        ? `<p>Sorry, I can't answer that from the REWIND interview facts. I know about the interviewed artists, their works, and the people and organisations around them.</p>`
+        ? `<p>Sorry, I can't answer that from the facts I have. I know about ${esc(config.topic)}.</p>`
         : `<p>Sorry, I couldn't work out how to answer that. Could you try rephrasing the question?</p>`;
   return text + technicalDetails(run, phrased);
 }
 
 function offTopicReply(gate) {
-  return `<p>That doesn't look like a question about the REWIND interviews. I can answer questions about the interviewed artists, their works, exhibitions and the people and organisations around them, for example “${esc(EXAMPLE_QUESTION)}”</p>
+  return `<p>That doesn't look like a question I can answer. I know about ${esc(config.topic)}: try, for example, “${esc(config.suggestions[0])}”</p>
     <div class="tech"><h4>Relevance check <span class="muted">(${esc(modelInfo.modelId)})</span></h4>
     <p class="muted">The model replied “${esc(gate.text)}” in ${gate.ms.toFixed(0)} ms, so no search was made.</p></div>`;
 }
@@ -124,7 +133,7 @@ function offTopicReply(gate) {
 function unsureReply(run, names) {
   const res = run.attempts.at(-1).db.response;
   const list = names.map((n) => `“${esc(words(n))}”`).join(", ");
-  return `<p>I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming the artist, work or exhibition you mean?</p>
+  return `<p>I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?</p>
     <details class="facts"><summary>Show what I found anyway</summary>${friendlyAnswer(res)}</details>${technicalDetails(run)}`;
 }
 
@@ -139,10 +148,13 @@ let busy = false;
 let loading = false;
 let stage = "";
 
-// The chosen model: ?model= wins (as on the eval pages), then the last choice made here.
-const MODEL_KEY = "rewind-chatbot-model";
+// Saved choices are per page: every GitHub Pages site of an account shares one origin.
+const storageKey = (name) => `beingdb-chatbot:${location.pathname}:${name}`;
+
+// The chosen model: ?model= wins, then the last choice made here, then chatbot.json's model.
+const MODEL_KEY = storageKey("model");
 const knownModel = (id) => !!id && prebuiltModels().some((m) => m.model_id === id);
-let modelId = [new URLSearchParams(location.search).get("model"), localStorage.getItem(MODEL_KEY), DEFAULT_MODEL].find(knownModel);
+let modelId = [new URLSearchParams(location.search).get("model"), localStorage.getItem(MODEL_KEY), config.model, DEFAULT_MODEL].find(knownModel);
 const modelChoice = (id) => CHAT_MODELS.find((m) => m.id === id) ?? { id, label: id };
 const vramGB = (id) => prebuiltModels().find((m) => m.model_id === id).vram_required_MB / 1024;
 const downloadText = (id) => (modelChoice(id).downloadGB ? `about ${modelChoice(id).downloadGB} GB` : "a few GB");
@@ -151,7 +163,7 @@ let gpuF16 = true;
 
 // Set while a model loads; still set at the next visit if the tab crashed or hung during the load
 // (typically a model too large for the GPU), so that model is not loaded automatically again.
-const LOADING_KEY = "rewind-chatbot-loading";
+const LOADING_KEY = storageKey("loading");
 
 // Browser cache and GPU queries can stall (e.g. after a GPU crash); never let them block the page.
 const withTimeout = (promise, ms, fallback, what) => {
@@ -186,7 +198,7 @@ async function checkOtherModels() {
 function addMessage(role, html) {
   const msg = document.createElement("div");
   msg.className = `msg ${role}`;
-  msg.innerHTML = `${role === "bot" ? `<div class="avatar" aria-hidden="true">R</div>` : ""}<div class="bubble"></div>`;
+  msg.innerHTML = `${role === "bot" ? `<div class="avatar" aria-hidden="true">${esc($("logo").textContent)}</div>` : ""}<div class="bubble"></div>`;
   const bubble = msg.querySelector(".bubble");
   if (role === "user") bubble.textContent = html;
   else bubble.innerHTML = html;
@@ -219,7 +231,7 @@ function greet() {
     .join("");
   addMessage(
     "bot",
-    `<p>Hi! I'm the Rewind interview chatbot. Ask me about the artists interviewed for REWIND, their works, collaborators, funders and more.</p>
+    `<p>${esc(config.greeting)}</p>
      <p>Not sure where to start? Try one of these:</p><div class="suggestions">${chips}</div>`,
   );
   setReady(ready);
@@ -326,7 +338,7 @@ async function loadModel(bubble, switched = false) {
     setStatus(`Ready: ${label} (${modelInfo.modelId}).`, "Ready", "ok");
     ready = true;
     if (switched) {
-      bubble.innerHTML = `<p>Now using <b>${esc(label)}</b>. Ask me anything about the REWIND interviews.</p>`;
+      bubble.innerHTML = `<p>Now using <b>${esc(label)}</b>. Ask me anything.</p>`;
       setReady(true);
     } else {
       bubble.closest(".msg").remove();
@@ -367,16 +379,16 @@ async function onAsk(question) {
   tick();
   const timer = setInterval(tick, 500);
   try {
-    const gate = await checkRelevance({ question, generator, topic: TOPIC });
+    const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
     if (!gate.relevant) {
       clearInterval(timer);
       bubble.innerHTML = offTopicReply(gate);
       return;
     }
-    stage = "Looking through the interviews";
+    stage = "Looking through the facts";
     const run = await ask({
-      question, generator, db, schema, prompt, repairPolicy: "proven-only",
+      question, generator, db, schema, prompt,
       onProgress: ({ repair }) => {
         if (repair) stage = "Refining my search";
       },
@@ -392,7 +404,10 @@ async function onAsk(question) {
     let phrased;
     if (response?.results.length) {
       stage = "Writing the answer";
-      phrased = await phraseAnswer({ question, response, generator, dsl: run.attempts.at(-1).reply.dsl, signatures: schema.signatures });
+      phrased = await phraseAnswer({
+        question, response, generator, dsl: run.attempts.at(-1).reply.dsl, signatures: schema.signatures,
+        topic: config.topic, knownWords: [config.title],
+      });
       log(`Written answer ${phrased.ok ? "accepted" : `${phrased.skipped ? "skipped" : "rejected"} (${phrased.reason})`} in ${phrased.ms.toFixed(0)} ms`);
     }
     clearInterval(timer);
@@ -435,7 +450,7 @@ $("menu-close").addEventListener("click", () => setMenu(false));
 $("scrim").addEventListener("click", () => setMenu(false));
 document.addEventListener("keydown", (e) => e.key === "Escape" && setMenu(false));
 
-const TECH_KEY = "rewind-chatbot-show-tech";
+const TECH_KEY = storageKey("show-tech");
 $("show-tech").checked = localStorage.getItem(TECH_KEY) === "1";
 document.body.classList.toggle("show-tech", $("show-tech").checked);
 $("show-tech").addEventListener("change", (e) => {
@@ -476,16 +491,18 @@ $("chat").addEventListener("click", (e) => {
 const startBubble = addMessage("bot", `<span class="typing"><span></span><span></span><span></span></span>Starting up…`);
 renderModelPicker();
 try {
-  let summary;
-  ({ db, schema, prompt, summary } = await setupDatabase(log));
+  let summary, manifest;
+  ({ db, schema, prompt, summary, manifest } = await setupDatabase(log, config));
+  $("dataset").innerHTML =
+    `<p>Facts: <a href="${esc(manifest.source.repository)}" target="_blank" rel="noopener">${esc(manifest.title)}</a> ${esc(manifest.version)}. ` +
+    `${esc(manifest.attribution)} Licence: ${esc(manifest.license)}.</p>`;
   $("prompt").textContent =
     prompt.messages("<question>").map((m) => `[${m.role}]\n${m.content}`).join("\n\n") +
     `\n\n[decoding grammar]\n${prompt.format.grammar}`;
   // For poking at the pipeline from the devtools console.
   window.demo = { db, schema, prompt, ask };
 
-  const { items } = await (await fetch("eval/questions.json")).json();
-  samples = items.filter((it) => it.level !== "unsupported").map((it) => it.question);
+  samples = config.suggestions;
 
   const facts = `BeingDB is ready (${summary.predicates} predicates, ${summary.facts.toLocaleString()} facts).`;
   const label = modelChoice(modelId).label;
@@ -509,7 +526,7 @@ try {
     loadModel(startBubble);
   } else {
     setStatus(`${facts} ${label} is not downloaded yet.`, "Not started");
-    offerLoad(startBubble, "Hi! I'm the Rewind interview chatbot. I can answer questions about the artists and works in the REWIND interviews.");
+    offerLoad(startBubble, esc(config.greeting));
   }
 } catch (e) {
   log(`Startup failed: ${e.message}`);

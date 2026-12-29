@@ -2,16 +2,16 @@
 // BeingDB's own validation errors. The model never sees or alters result rows.
 //
 // Three repair policies share this loop (the prompt and decoding are the same):
-// - "model" (default, run 9): every model reply goes straight to BeingDB.query;
-//   any validation error is sent back to the model (at most maxRepairs times).
-// - "db-guided" (run 10): BeingDB first diagnoses the reply; repairs BeingDB can
-//   prove are applied without a model call (at most MAX_DETERMINISTIC_PASSES),
-//   valid queries are executed, and the model is asked again when the query is
-//   invalid (with BeingDB's diagnostics) or BeingDB proves an empty result.
-// - "proven-only" (run 11): BeingDB diagnoses the reply and its proven repairs
-//   are applied as in run 10; the resulting query then follows run 9's path
+// - "proven-only" (default, run 11): BeingDB first diagnoses the reply; repairs
+//   BeingDB can prove are applied without a model call (at most
+//   MAX_DETERMINISTIC_PASSES); the resulting query then follows run 9's path
 //   exactly (BeingDB.query, run 9 repair messages). An empty result never
-//   triggers a model call by itself.
+//   triggers a model call by itself. The chatbot uses this one.
+// - "model" (run 9): every model reply goes straight to BeingDB.query; any
+//   validation error is sent back to the model (at most maxRepairs times).
+// - "db-guided" (run 10): BeingDB diagnoses and repairs the reply as above, valid
+//   queries are executed, and the model is asked again when the query is
+//   invalid (with BeingDB's diagnostics) or BeingDB proves an empty result.
 import { parseReply, repairMessage, diagnosticRepairMessage, emptyResultMessage } from "./prompt.js";
 
 export const MAX_REPAIRS = 2;
@@ -31,7 +31,7 @@ export const REPAIR_POLICIES = {
 export function resolveRepairPolicy({ repairPolicy, dbGuided } = {}) {
   if (dbGuided && repairPolicy !== undefined && repairPolicy !== "db-guided")
     throw new Error(`conflicting repair policies: db-guided and ${repairPolicy}`);
-  const policy = repairPolicy ?? (dbGuided ? "db-guided" : "model");
+  const policy = repairPolicy ?? (dbGuided ? "db-guided" : "proven-only");
   if (!(policy in REPAIR_POLICIES)) throw new Error(`unknown repair policy '${policy}' (expected ${Object.keys(REPAIR_POLICIES).join(", ")})`);
   return policy;
 }
@@ -40,7 +40,7 @@ export function resolveRepairPolicy({ repairPolicy, dbGuided } = {}) {
 const EMPTY_PROOFS = new Set(["unknown_constant", "constant_not_at_position", "disjoint_join", "contradictory_negation"]);
 
 // generator: { complete(messages, format, { temperature }) -> { text, ms, usage } }
-// db: wrapBeingDB(...) ; schema: buildSchema(...) ; prompt: buildPrompt(schema)
+// db: a loaded createBeingDB() ; schema: buildSchema(...) ; prompt: buildPrompt(...)
 export async function ask({
   question,
   generator,
@@ -80,8 +80,8 @@ export async function ask({
     if (reply.status === "unsupported") break;
     // Run 9's step: BeingDB.query validates and executes; any error goes back to
     // the model with run 9's message. Returns the next grammar, or null when done.
-    const modelRepairStep = (dsl) => {
-      attempt.db = db.query(dsl);
+    const modelRepairStep = async (dsl) => {
+      attempt.db = await db.query(dsl);
       steps.push({ kind: "query", ms: attempt.db.ms, status: attempt.db.status });
       if (attempt.db.status === "ok") return null;
       const repair = repairMessage(attempt.db.response, schema);
@@ -93,15 +93,15 @@ export async function ask({
       attempt.feedback = `Your reply was not usable: ${reply.error}. Reply with only the query.`;
       next = prompt.format;
     } else if (policy === "model") {
-      next = modelRepairStep(reply.dsl);
+      next = await modelRepairStep(reply.dsl);
       if (next === null) break;
     } else {
-      const guided = guide(reply.dsl, db, maxDeterministicPasses, steps);
+      const guided = await guide(reply.dsl, db, maxDeterministicPasses, steps);
       attempt.guided = guided.record;
       if (guided.dsl !== reply.dsl) attempt.reply = { ...reply, dsl: guided.dsl, modelDsl: reply.dsl };
       const diag = guided.diagnosis;
       if (policy === "proven-only") {
-        next = modelRepairStep(guided.dsl);
+        next = await modelRepairStep(guided.dsl);
         if (next === null) break;
       } else if (diag.status !== "ok") {
         // Invalid: the validation response stands in for the query result.
@@ -110,7 +110,7 @@ export async function ask({
         attempt.feedback = repair.text;
         next = repair.allowUnsupported ? prompt.format : prompt.fixFormat;
       } else {
-        attempt.db = db.query(guided.dsl);
+        attempt.db = await db.query(guided.dsl);
         steps.push({ kind: "execute", ms: attempt.db.ms, status: attempt.db.status, rows: attempt.db.response.count ?? null });
         const proofs = (diag.response.diagnostics || []).filter((d) => d.severity === "error" && EMPTY_PROOFS.has(d.code));
         // Nothing matched: no rows, or (BeingDB >= 0.3.0) a count of 0, which is one row.
@@ -170,12 +170,12 @@ export async function ask({
 
 // Diagnose, and apply BeingDB-proven repairs (re-diagnosing each result) at most
 // `passes` times; never revisits a query, so it cannot loop.
-function guide(dsl, db, passes, steps) {
+async function guide(dsl, db, passes, steps) {
   const record = { diagnoses: [], repairs: [], codes: [] };
   const seen = new Set([dsl]);
   let diagnosis;
   for (let pass = 0; ; pass++) {
-    diagnosis = db.diagnose(dsl);
+    diagnosis = await db.diagnose(dsl);
     const r = diagnosis.response;
     const codes = (r.diagnostics || []).map((d) => d.code);
     steps.push({ kind: "diagnose", ms: diagnosis.ms, status: diagnosis.status });

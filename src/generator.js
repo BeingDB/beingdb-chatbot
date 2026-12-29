@@ -1,7 +1,7 @@
 // The only model-specific module: a WebLLM chat model that turns the prompt
 // messages into a grammar-constrained reply. Weights are fetched once (Hugging
 // Face, via WebLLM's prebuilt config), cached by the browser and run locally on WebGPU.
-import * as webllm from "../vendor/web-llm/index.js";
+import * as webllm from "@mlc-ai/web-llm";
 import { isGpuLost } from "./errors.js";
 
 export const DEFAULT_MODEL = "Llama-3.2-3B-Instruct-q4f16_1-MLC";

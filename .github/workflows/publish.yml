@@ -1,0 +1,116 @@
+# Shared workflow: builds a dataset repository's chatbot and publishes it on
+# GitHub Pages. A dataset repository calls it from .github/workflows/publish.yml:
+#
+#   name: Publish
+#   on:
+#     push:
+#       branches: [main]
+#     pull_request:
+#     workflow_dispatch:
+#   jobs:
+#     site:
+#       uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.1.0
+#       permissions:
+#         contents: read
+#         pages: write
+#         id-token: write
+#
+# The version after @ selects the chatbot, and with it the BeingDB runtime.
+# If the repository has an explorer.json, BeingDB's explorer is published too, at
+# explorer/. Pull requests, and runs on other branches, only build and check.
+#
+# One-time setting: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Publish a chatbot
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      publish: ${{ steps.pages.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: dataset
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: chatbot
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm ci
+        working-directory: chatbot
+
+      - name: Download BeingDB
+        run: chatbot/scripts/download-beingdb.sh
+
+      - name: Build the chatbot (compile the facts, check chatbot.json)
+        run: npm --prefix chatbot run build -- "$GITHUB_WORKSPACE/dataset" --out "$GITHUB_WORKSPACE/site"
+
+      - name: Find the matching explorer
+        id: explorer
+        if: hashFiles('dataset/explorer.json') != ''
+        run: echo "ref=v$(jq -r .version chatbot/node_modules/beingdb-wasm/package.json)" >> "$GITHUB_OUTPUT"
+
+      - if: steps.explorer.outputs.ref != ''
+        uses: actions/checkout@v7
+        with:
+          repository: beingdb/beingdb-wasm
+          ref: ${{ steps.explorer.outputs.ref }}
+          path: beingdb-wasm
+
+      - name: Build the explorer
+        if: steps.explorer.outputs.ref != ''
+        run: |
+          data="site/data/$(jq -r .export.file site/data/manifest.json)"
+          node beingdb-wasm/scripts/site.mjs bundle --data "$data" --config dataset/explorer.json --out site/explorer
+
+      - name: Check that GitHub Pages is turned on
+        id: pages
+        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            message="The chatbot was built but not published. Open Settings > Pages, set Source to GitHub Actions, then re-run this workflow."
+            echo "::warning title=Turn on GitHub Pages::$message"
+            printf '### Turn on GitHub Pages\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: steps.pages.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: needs.build.outputs.publish == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

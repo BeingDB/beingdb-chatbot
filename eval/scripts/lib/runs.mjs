@@ -62,8 +62,8 @@ async function nodeAnalysis() {
   const { buildSchema } = await import("../../../src/schema.js");
   const { buildAnalysisContext } = await import("../../src/analysis.js");
   const { db, summary } = await loadBeingDB();
-  const schema = buildSchema(db);
-  nodeContext = { db, summary, schema, ctx: buildAnalysisContext(db, schema) };
+  const schema = await buildSchema(db);
+  nodeContext = { db, summary, schema, ctx: await buildAnalysisContext(db, schema) };
   return nodeContext;
 }
 
@@ -77,7 +77,7 @@ async function convertLegacy(file) {
   const records = [];
   for (const [index, { id, run }] of (report.results || []).entries()) {
     // Saved legacy runs omit result rows; BeingDB re-derives them from the recorded DSL.
-    for (const a of run.attempts) if (a.db && a.reply.dsl) a.db = { ...db.query(a.reply.dsl), ms: a.db.ms };
+    for (const a of run.attempts) if (a.db && a.reply.dsl) a.db = { ...(await db.query(a.reply.dsl)), ms: a.db.ms };
     const rec = await analyseQuestion({ item: byId.get(id), run, db, schema, ctx });
     records.push({ schema: `${RESULT_SCHEMA}#question`, runId, trial: 1, index, ...rec, page: null });
   }

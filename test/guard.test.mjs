@@ -30,8 +30,12 @@ test("strings in contains are checked, variables and _ are not", () => {
   assert.deepEqual(ungroundedConstants("Which exhibitions were about painting?", dsl), ["video"]);
 });
 
-test("the relevance prompt ends with the user's message", () => {
-  const m = relevanceMessages("hi there", "the REWIND interviews");
+test("the relevance prompt mixes the dataset's questions with off-topic ones and ends with the user's message", () => {
+  const m = relevanceMessages("hi there", "the REWIND interviews", ["Who created Mandala?", "What did Anna Ridley produce?"]);
   assert.equal(m[0].role, "system");
+  assert.match(m[0].content, /the REWIND interviews/);
+  const shots = m.slice(1, -1).filter((x) => x.role === "user").map((x) => x.content);
+  assert.deepEqual(shots.slice(0, 3), ["Who created Mandala?", "hello", "What did Anna Ridley produce?"]);
+  assert.equal(m.filter((x) => x.content === undefined).length, 0);
   assert.deepEqual(m.at(-1), { role: "user", content: "hi there" });
 });

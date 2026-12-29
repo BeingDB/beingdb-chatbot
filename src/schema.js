@@ -36,8 +36,8 @@ function numbered(names) {
   return names.map((n) => ((seen[n] = (seen[n] || 0) + 1) > 1 ? `${n}${seen[n]}` : n));
 }
 
-function values(db, dsl) {
-  const r = db.query(dsl);
+async function values(db, dsl) {
+  const r = await db.query(dsl);
   if (r.status !== "ok") throw new Error(`schema query failed: ${JSON.stringify(r.response)}`);
   return r.response;
 }
@@ -45,10 +45,10 @@ function values(db, dsl) {
 // For each argument position, a variable-style role name: the role BeingDB's
 // declaration gives it, else the class most of its atom values belong to
 // (Work, Person, ...), or the literal type (Year, Text).
-function argumentRoles(db, p, classes) {
+async function argumentRoles(db, p, classes) {
   if (p.arguments.every((a) => a.role)) return numbered(p.arguments.map((a) => a.role));
   const vars = p.arguments.map((_, i) => `A${i}`);
-  const res = values(db, `find ${vars.join(", ")}\nwhere\n  ${p.name}(${vars.join(", ")})`);
+  const res = await values(db, `find ${vars.join(", ")}\nwhere\n  ${p.name}(${vars.join(", ")})`);
   return numbered(
     p.arguments.map((arg, i) => {
       if (arg.role) return arg.role;
@@ -59,7 +59,7 @@ function argumentRoles(db, p, classes) {
         .filter((c) => c.share >= 0.3)
         .sort((a, b) => b.share - a.share);
       if (!shares.length) return "Thing";
-      // Mixed columns (works and people are both "exhibited_at") get both names.
+      // Mixed columns (e.g. people and organisations) get both names.
       return shares[0].share >= 0.8 || shares.length === 1
         ? pascal(shares[0].name)
         : `${pascal(shares[0].name)}Or${pascal(shares[1].name)}`;
@@ -67,17 +67,16 @@ function argumentRoles(db, p, classes) {
   );
 }
 
-export function buildSchema(db) {
-  const meta = db.predicates();
+export async function buildSchema(db) {
+  const meta = await db.predicates();
   const preds = meta.predicates;
-  const classes = preds
-    .filter((p) => p.arity === 1 && p.count >= CLASS_MIN_FACTS && p.arguments[0].types.join() === "atom")
-    .map((p) => ({
-      name: p.name,
-      members: new Set(values(db, `find X\nwhere\n  ${p.name}(X)`).results.map((r) => r.X.value)),
-    }))
-    // Prefer the most specific class when shares tie (smaller sets first).
-    .sort((a, b) => a.members.size - b.members.size);
+  const classes = [];
+  for (const p of preds.filter((p) => p.arity === 1 && p.count >= CLASS_MIN_FACTS && p.arguments[0].types.join() === "atom")) {
+    const { results } = await values(db, `find X\nwhere\n  ${p.name}(X)`);
+    classes.push({ name: p.name, members: new Set(results.map((r) => r.X.value)) });
+  }
+  // Prefer the most specific class when shares tie (smaller sets first).
+  classes.sort((a, b) => a.members.size - b.members.size);
 
   const byCount = [...preds].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const detailed = byCount.filter((p) => p.count >= DETAIL_MIN_FACTS);
@@ -85,10 +84,11 @@ export function buildSchema(db) {
   const described = (sig, p) => (p.description ? `${sig}: ${p.description}` : sig);
 
   // Declared descriptions are shown for the detailed predicates only, to bound the prompt.
-  const detailSigs = detailed.map((p) => {
-    const roles = p.arity === 1 && !p.arguments[0].role ? [pascal(p.name)] : argumentRoles(db, p, classes);
-    return `${p.name}(${roles.join(", ")})`;
-  });
+  const detailSigs = [];
+  for (const p of detailed) {
+    const roles = p.arity === 1 && !p.arguments[0].role ? [pascal(p.name)] : await argumentRoles(db, p, classes);
+    detailSigs.push(`${p.name}(${roles.join(", ")})`);
+  }
   const detailLines = detailed.map((p, i) => {
     const ex = p.examples[0] ? `  e.g. ${p.name}(${p.examples[0].map(literal).join(", ")})` : "";
     return `${described(detailSigs[i], p)}${ex}`;
@@ -106,8 +106,8 @@ export function buildSchema(db) {
 
   const anyDescribed = detailed.some((p) => p.description);
   const text =
-    `Main predicates, with argument roles${anyDescribed ? ", a description" : ""} and a real example fact:\n${detailLines.join("\n")}\n\n` +
-    `Other predicates (few facts each), grouped by arguments:\n${groupLines.join("\n")}`;
+    `Main predicates, with argument roles${anyDescribed ? ", a description" : ""} and a real example fact:\n${detailLines.join("\n")}` +
+    (groupLines.length ? `\n\nOther predicates (few facts each), grouped by arguments:\n${groupLines.join("\n")}` : "");
 
   // Repair messages list only the few predicates an error mentions, so these
   // carry declared roles and descriptions for every predicate.

@@ -1,10 +1,10 @@
 // Software provenance and host facts recorded with every benchmark run.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { root } from "../../../scripts/lib/server.mjs";
+import { root, datasetDir, runtimeDir } from "../../../scripts/lib/server.mjs";
 
 const exec = (cmd, args, cwd) => {
   try {
@@ -51,21 +51,6 @@ const packageVersion = (name) => {
   }
 };
 
-export function vendorPaths() {
-  const wasmDir = path.join(root, "vendor", "beingdb-wasm");
-  const webllmDir = path.join(root, "vendor", "web-llm");
-  const real = (p) => (existsSync(p) ? realpathSync(p) : null);
-  // Resolved through the loader: vendor/beingdb-wasm is a directory of links into
-  // ../beingdb-wasm/{prebuilt,data} (npm run link) or a link to its _build/default/web (--build).
-  const loaderReal = real(path.join(wasmDir, "main.bc.wasm.js"));
-  const wasmReal = loaderReal ? path.dirname(loaderReal) : null;
-  const wasmRepo = wasmReal ? exec("git", ["rev-parse", "--show-toplevel"], wasmReal) : null;
-  const runtimeKind = !wasmReal ? null : path.basename(wasmReal) === "prebuilt" ? "prebuilt" : "build";
-  // beingdb-wasm vendors the BeingDB runtime through a symlink to ../beingdb.
-  const beingdbRuntime = wasmRepo ? real(path.join(wasmRepo, "vendor", "beingdb_runtime")) : null;
-  return { wasmDir, webllmDir, wasmReal, wasmRepo, runtimeKind, beingdbRuntime };
-}
-
 const readJson = (p) => {
   try {
     return JSON.parse(readFileSync(p, "utf8"));
@@ -75,37 +60,16 @@ const readJson = (p) => {
 };
 
 export function provenance() {
-  const v = vendorPaths();
-  const assets = path.join(v.wasmDir, "main.bc.wasm.assets");
-  const wasmModules = existsSync(assets) ? readdirSync(assets).filter((f) => f.endsWith(".wasm")) : [];
-  const file = (p) => (p && existsSync(p) ? sha256File(p) : null);
-  const runtime = v.runtimeKind === "prebuilt" ? readJson(path.join(v.wasmDir, "runtime.json")) : null;
-  const dataMeta = readJson(path.join(v.wasmDir, "rewind.browser.meta.json"));
   return {
-    repositories: {
-      "beingdb-webllm": gitInfo(root, "beingdb-webllm"),
-      "beingdb-wasm": gitInfo(v.wasmRepo, "beingdb-wasm"),
-      beingdb: gitInfo(v.beingdbRuntime, "beingdb"),
-    },
-    // The build actually served to the browser (may predate the repositories' current commits).
+    repositories: { "beingdb-chatbot": gitInfo(root, "beingdb-chatbot") },
     artefacts: {
-      // "prebuilt": beingdb-wasm's committed runtime (npm run link); "build": a local build (--build).
-      beingdbWasmRuntime: v.runtimeKind,
-      // prebuilt/runtime.json: the BeingDB commit, toolchain and runtime-sources hash it was built from.
-      beingdbWasmPrebuilt: runtime && { beingdb: runtime.beingdb, sources: runtime.sources, toolchain: runtime.toolchain },
-      beingdbWasmLoaderSha256: file(path.join(v.wasmDir, "main.bc.wasm.js")),
-      beingdbWasmModules: Object.fromEntries(wasmModules.map((f) => [f, sha256File(path.join(assets, f))])),
-      rewindDataSha256: file(path.join(v.wasmDir, "rewind.browser.json")),
-      // data/rewind.browser.meta.json: the dataset's fingerprint and the facts/BeingDB commits it was built from.
-      rewindDataMeta: dataMeta && {
-        environmentFingerprint: dataMeta.environmentFingerprint,
-        predicates: dataMeta.predicates,
-        facts: dataMeta.facts,
-        source: dataMeta.source,
-        beingdb: dataMeta.beingdb,
-      },
+      // The BeingDB release, toolchain and checksums of the installed runtime.
+      beingdbWasm: readJson(path.join(runtimeDir, "runtime.json")),
+      // The dataset's version, checksum, fingerprint and source commit.
+      dataset: readJson(path.join(datasetDir, "manifest.json")),
     },
     packages: {
+      "beingdb-wasm": packageVersion("beingdb-wasm"),
       "@mlc-ai/web-llm": packageVersion("@mlc-ai/web-llm"),
       "playwright-core": packageVersion("playwright-core"),
     },

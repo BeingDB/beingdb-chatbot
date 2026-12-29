@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rewind interview chatbot</title>
+  <title>Chatbot</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="src/chat.css">
+  <script type="importmap">
+    { "imports": { "beingdb-wasm": "./runtime/beingdb.js", "@mlc-ai/web-llm": "./vendor/web-llm/index.js" } }
+  </script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">R</div>
+      <div id="logo" class="logo" aria-hidden="true"></div>
       <div>
-        <h1>Rewind interview chatbot</h1>
-        <p class="tagline">Ask about the artists, works and people in the REWIND video art interviews</p>
+        <h1 id="title"></h1>
+        <p id="tagline" class="tagline"></p>
       </div>
     </div>
     <span id="status-pill" class="pill">Starting…</span>
@@ -29,10 +32,11 @@
     </div>
     <section>
       <h3>About</h3>
-      <p>This chatbot answers from facts drawn from the REWIND interviews. Everything runs in your browser:
+      <p>This chatbot answers from a set of facts. Everything runs in your browser:
         a local language model turns your question into a database query, and
         <a href="https://github.com/beingdb/beingdb" target="_blank" rel="noopener">BeingDB</a> answers it from the facts.
-        The answers come from the facts, not from the model.</p>
+        The answers come from the facts, not from the model, and nothing you type leaves your computer.</p>
+      <div id="dataset"></div>
     </section>
     <section>
       <h3>Status</h3>
@@ -53,7 +57,7 @@
       <details><summary>Log</summary><pre id="log" class="log"></pre></details>
     </section>
     <section>
-      <p><a href="https://github.com/beingdb/beingdb-webllm" target="_blank" rel="noopener">Source and benchmark</a></p>
+      <p><a href="https://github.com/beingdb/beingdb-chatbot" target="_blank" rel="noopener">Make your own chatbot like this</a></p>
     </section>
   </aside>
   <div id="scrim" class="scrim" hidden></div>
@@ -61,7 +65,7 @@
   <main id="chat" class="chat" aria-live="polite"></main>
 
   <form id="composer" class="composer">
-    <textarea id="question" rows="1" placeholder="Ask a question about the REWIND interviews…" aria-label="Your question" disabled></textarea>
+    <textarea id="question" rows="1" aria-label="Your question" disabled></textarea>
     <button id="ask" class="send" type="submit" aria-label="Send" disabled>
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z" fill="currentColor"/></svg>
     </button>

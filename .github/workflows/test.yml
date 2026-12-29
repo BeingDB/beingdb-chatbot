@@ -1,0 +1,43 @@
+# Test the chatbot (no model) and build the REWIND chatbot from its repository.
+# Dataset repositories publish their own chatbots with publish.yml.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - name: Download BeingDB
+        run: scripts/download-beingdb.sh
+
+      - run: npm test
+      - run: npm run check-eval -- --questions eval/questions-v4.json
+
+      - name: Check out the pinned REWIND facts
+        run: |
+          manifest=eval/datasets/rewind-interviews/manifest.json
+          git init -q "$RUNNER_TEMP/rewind"
+          git -C "$RUNNER_TEMP/rewind" fetch -q --depth 1 "$(jq -r .source.repository $manifest)" "$(jq -r .source.commit $manifest)"
+          git -C "$RUNNER_TEMP/rewind" checkout -q FETCH_HEAD
+
+      - name: Rebuild the pinned dataset and compare
+        run: |
+          npm run dataset -- build "$RUNNER_TEMP/rewind" --out "$RUNNER_TEMP/rebuilt"
+          cmp "$RUNNER_TEMP/rebuilt/rewind-interviews.browser.json" eval/datasets/rewind-interviews/rewind-interviews.browser.json

@@ -4,19 +4,19 @@ import { buildSchema } from "./schema.js";
 import { buildPrompt } from "./prompt.js";
 import { WebLLMGenerator, DEFAULT_MODEL, webgpuInfo } from "./generator.js";
 
-export async function setupDatabase(log) {
-  log("Loading BeingDB WASM and REWIND data…");
-  const { db, summary, timings } = await loadBeingDB();
+export async function setupDatabase(log, config) {
+  log("Loading BeingDB WASM and the facts…");
+  const { db, summary, manifest, timings } = await loadBeingDB();
   const t = performance.now();
-  const schema = buildSchema(db);
-  const prompt = buildPrompt(schema);
+  const schema = await buildSchema(db);
+  const prompt = buildPrompt(schema, config);
   timings.schemaMs = performance.now() - t;
   log(
-    `BeingDB ready: ${summary.predicates} predicates / ${summary.facts} facts ` +
+    `BeingDB ${db.version.beingdb} ready: ${manifest.id} ${manifest.version}, ${summary.predicates} predicates / ${summary.facts} facts ` +
       `(wasm ${timings.wasmMs.toFixed(0)} ms, fetch ${timings.fetchMs.toFixed(0)} ms, load ${timings.loadMs.toFixed(0)} ms, ` +
       `schema ${timings.schemaMs.toFixed(0)} ms; prompt ${prompt.chars} chars)`,
   );
-  return { db, summary, timings, schema, prompt };
+  return { db, summary, manifest, timings, schema, prompt };
 }
 
 // Models offered in the chatbot's model picker (all in WebLLM 0.2.85's prebuilt list).

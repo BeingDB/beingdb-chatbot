@@ -4,7 +4,7 @@
 // When the search ignores something the question names, it cannot be answering the question,
 // and phrasing its facts as an answer misattributes them, so no sentence is written.
 
-// Friendly display of BeingDB values: atoms like `david_critchley` become "David Critchley".
+// Friendly display of BeingDB values: atoms like `jane_austen` become "Jane Austen".
 const SMALL_WORDS = new Set(["a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"]);
 export function displayValue(cell) {
   if (!cell) return "—";
@@ -36,7 +36,7 @@ export const header = (variable) => {
 export const PHRASE_ROWS = 20;
 export const PHRASE_MAX_TOKENS = 256;
 
-const SYSTEM = `You write the answers of a chatbot about the REWIND interviews with video artists.
+const system = (topic) => `You write the answers of a chatbot about ${topic}.
 You are given a user's question, the database search that was run for it, what its relations mean, and the facts it found.
 Answer in plain, friendly English, in one to three flowing sentences, using only those facts:
 no lists, no headings and no Markdown.
@@ -50,7 +50,7 @@ export function relationLines(dsl, signatures) {
   return used.filter((n) => signatures.has(n)).map((n) => `- ${signatures.get(n)}`);
 }
 
-export function answerMessages(question, res, { dsl, signatures } = {}) {
+export function answerMessages(question, res, { dsl, signatures, topic = "a set of facts" } = {}) {
   const vars = res.variables;
   const rows = res.results.slice(0, PHRASE_ROWS);
   const total = Math.max(res.total ?? 0, res.results.length);
@@ -67,7 +67,7 @@ export function answerMessages(question, res, { dsl, signatures } = {}) {
   return {
     complete,
     messages: [
-      { role: "system", content: SYSTEM },
+      { role: "system", content: system(topic) },
       { role: "user", content: `Question: ${question}\n\n${context}${heading}\n${lines.join("\n")}\n\n${instruction}` },
     ],
   };
@@ -88,8 +88,9 @@ export const tokens = (s) => norm(s).split(" ").filter(Boolean);
 const mentions = (answerTokens, value) => tokens(value).every((t) => answerTokens.has(t));
 
 // Rejects answers that leave out a value (complete results only) or name something new:
-// a capitalised word or a number, mid-sentence, that is in none of the facts, the question and the search.
-export function checkAnswer(text, question, res, complete, dsl = "") {
+// a capitalised word or a number, mid-sentence, that is in none of the facts, the question, the search
+// and knownWords (the chatbot's own name, for example).
+export function checkAnswer(text, question, res, complete, dsl = "", knownWords = []) {
   const answer = String(text ?? "").trim();
   if (!answer) return { ok: false, reason: "empty answer" };
   const answerTokens = new Set(tokens(answer));
@@ -98,7 +99,7 @@ export function checkAnswer(text, question, res, complete, dsl = "") {
     const missing = values.filter((v) => !mentions(answerTokens, v));
     if (missing.length) return { ok: false, reason: `leaves out ${missing.join(", ")}` };
   }
-  const known = new Set([...values.flatMap(tokens), ...tokens(question), ...tokens(dsl), "rewind"]);
+  const known = new Set([...values.flatMap(tokens), ...tokens(question), ...tokens(dsl), ...knownWords.flatMap(tokens)]);
   const total = Math.max(res.total ?? 0, res.results.length);
   for (const n of [total, res.results.length, Math.min(res.results.length, PHRASE_ROWS)]) known.add(String(n));
   const added = [];
@@ -112,8 +113,8 @@ export function checkAnswer(text, question, res, complete, dsl = "") {
 }
 
 // Names (capitalised words after the first) and numbers in the question that the search does not use.
-export function ignoredByQuery(question, dsl) {
-  const used = new Set([...tokens(dsl ?? ""), "rewind"]);
+export function ignoredByQuery(question, dsl, knownWords = []) {
+  const used = new Set([...tokens(dsl ?? ""), ...knownWords.flatMap(tokens)]);
   const named = [...String(question).matchAll(/(?<=\S\s+)[A-Z][\w’'-]*|\d+/g)].map((m) => m[0]);
   return [...new Set(named.filter((w) => !tokens(w).every((t) => used.has(t))))];
 }
@@ -135,15 +136,15 @@ export function answerBlocks(text) {
 }
 
 // One model call; never throws, so a failure only means falling back to the plain list.
-export async function phraseAnswer({ question, response, generator, dsl, signatures }) {
-  const { messages, complete } = answerMessages(question, response, { dsl, signatures });
-  const ignored = ignoredByQuery(question, dsl);
+export async function phraseAnswer({ question, response, generator, dsl, signatures, topic, knownWords = [] }) {
+  const { messages, complete } = answerMessages(question, response, { dsl, signatures, topic });
+  const ignored = ignoredByQuery(question, dsl, knownWords);
   if (ignored.length) return { text: "", ok: false, skipped: true, reason: `the search does not use ${ignored.join(", ")} from the question`, complete, messages, ms: 0 };
   const t = performance.now();
   try {
     const gen = await generator.complete(messages, undefined, { temperature: 0, maxTokens: PHRASE_MAX_TOKENS });
     const text = (gen.text ?? "").trim();
-    const verdict = gen.finish === "length" ? { ok: false, reason: "answer was cut off" } : checkAnswer(text, question, response, complete, dsl);
+    const verdict = gen.finish === "length" ? { ok: false, reason: "answer was cut off" } : checkAnswer(text, question, response, complete, dsl, knownWords);
     return { text, ...verdict, complete, messages, ms: performance.now() - t, usage: gen.usage };
   } catch (e) {
     return { text: "", ok: false, reason: `model error: ${e.message}`, complete, messages, ms: performance.now() - t };

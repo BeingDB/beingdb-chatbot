@@ -1,4 +1,5 @@
 import { setupDatabase, setupModel } from "../../src/setup.js";
+import { loadConfig } from "../../src/beingdb.js";
 import { ask, MAX_REPAIRS } from "../../src/pipeline.js";
 import { scoreItem, summarise } from "./score.js";
 
@@ -19,7 +20,7 @@ const log = (msg) => {
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const mark = (b) => (b === undefined ? "" : b ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>');
 
-const { db, summary: dbSummary, timings: dbTimings, schema, prompt } = await setupDatabase(log);
+const { db, summary: dbSummary, timings: dbTimings, schema, prompt } = await setupDatabase(log, await loadConfig());
 const { items, environmentFingerprint } = await (await fetch("questions.json")).json();
 if (dbSummary.environmentFingerprint !== environmentFingerprint) log("Warning: dataset fingerprint differs from questions.json");
 const ids = params.get("ids")?.split(",");
@@ -64,7 +65,7 @@ async function run() {
     $("progress-text").textContent = `${n + 1}/${selected.length} ${item.id}`;
     status(true);
     const r = await ask({ question: item.question, generator, db, schema, prompt, maxRepairs });
-    const s = scoreItem(item, r, db);
+    const s = await scoreItem(item, r, db);
     results.push({ id: item.id, run: slim(r) });
     scores.push(s);
     const last = r.attempts.at(-1);

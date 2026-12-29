@@ -10,12 +10,12 @@ import { fileURLToPath } from "node:url";
 import { ask } from "../src/pipeline.js";
 import { buildSchema } from "../src/schema.js";
 import { buildPrompt } from "../src/prompt.js";
-import { loadBeingDB } from "../eval/node-beingdb.mjs";
+import { loadBeingDB, chatbot } from "../eval/node-beingdb.mjs";
 
 const dataFile = fileURLToPath(new URL("../eval/test/fixtures/rewind-72f26c.browser.json.gz", import.meta.url));
 const { db, summary } = await loadBeingDB({ dataFile });
-const schema = buildSchema(db);
-const prompt = buildPrompt(schema);
+const schema = await buildSchema(db);
+const prompt = buildPrompt(schema, chatbot);
 
 test("the replay fixture is the dataset the recorded runs used", () => {
   assert.equal(summary.environmentFingerprint, "sha256:72f26c197b218529990de9cdf11da453d667020f693dbc4ba5398aa4ac1ed01d");
@@ -37,7 +37,8 @@ function scripted(replies) {
 
 const run = (replies, opts = {}) => {
   const generator = scripted(replies);
-  return ask({ question: "q", generator, db, schema, prompt, ...opts }).then((r) => ({ r, generator }));
+  const policy = opts.dbGuided ? {} : { repairPolicy: "model" };
+  return ask({ question: "q", generator, db, schema, prompt, ...policy, ...opts }).then((r) => ({ r, generator }));
 };
 
 // Benchmark records (questions.jsonl) of a saved run kept as a test fixture.
@@ -172,7 +173,7 @@ test("with db-guided repair off, Run 9 is reproduced exactly from its recorded r
 
 test("with annotations stripped, the replay data reproduces the run-8 baseline schema", async () => {
   // Uses the fixture: annotations were added to the pack after Run 8, and later data changes move the hash.
-  const meta = db.predicates();
+  const meta = await db.predicates();
   const stripped = {
     ...meta,
     predicates: meta.predicates.map(({ description, ...p }) => ({
@@ -180,7 +181,7 @@ test("with annotations stripped, the replay data reproduces the run-8 baseline s
       arguments: p.arguments.map(({ role, semanticType, ...a }) => a),
     })),
   };
-  const schema = buildSchema({ ...db, predicates: () => stripped });
+  const schema = await buildSchema({ ...db, predicates: async () => stripped });
   // schemaText hash recorded by the 20261005T160921Z Llama baseline benchmark.
   assert.equal(
     createHash("sha256").update(schema.text).digest("hex"),

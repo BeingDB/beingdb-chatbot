@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 1,
+  "id": "rewind-interviews",
+  "version": "1.0.0",
+  "title": "REWIND artists' interviews",
+  "license": "MIT",
+  "attribution": "Facts from interviews in the REWIND archive, https://rewind.ac.uk/",
+  "export": {
+    "file": "rewind-interviews.browser.json",
+    "sha256": "7b07a5816f602ee3e9194bcd23e455b07b3152ae82ba44a9f2a64cb4bc1bf514",
+    "bytes": 630210,
+    "format": "beingdb-logical-pack-view",
+    "formatVersion": 0
+  },
+  "schema": {
+    "environmentFingerprint": "sha256:1776a24bf2ec6c06c37a7d7b74e5301f9dd0ab7894389beece411d9dbb23f1c1",
+    "languageVersion": "beingdb-dsl/1",
+    "predicates": 114,
+    "facts": 1778
+  },
+  "source": {
+    "repository": "https://github.com/beingdb/beingdb-rewind-interviews",
+    "commit": "7297531cf43b2ee5445b5bb94bab2ba50729f883",
+    "dirty": false
+  },
+  "beingdb": {
+    "version": "0.6.0"
+  }
+}
