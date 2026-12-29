@@ -48,7 +48,7 @@ export const HELP = `Options:
   --browser-arg <arg>       extra browser flag (repeatable), e.g. --browser-arg=--enable-unsafe-webgpu
   --profile <dir>           browser profile (model cache) [~/.cache/beingdb-webllm/browser-profiles/<browser>]
   --port <n>                local server port; keep it fixed so the model cache is reused [${DEFAULTS.port}]
-  --questions <path>        question file [eval/questions.json = suite rewind-nl2dsl-v1]
+  --questions <path>        question file [eval/datasets/rewind-interviews/questions.json]
   --ids <e01,m02,...>       run only these questions (marks the run partial)
   --output <dir>            where run directories are written [eval/results/benchmarks]
   --seed <n>                [${DEFAULTS.seed}]

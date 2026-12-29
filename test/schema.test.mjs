@@ -71,10 +71,8 @@ test("declared roles win over inferred ones; descriptions only on main predicate
   const s = await buildSchema(fakeDb(preds, facts));
 
   assert.ok(s.text.startsWith("Main predicates, with argument roles, a description and a real example fact:\n"));
-  assert.match(
-    s.text,
-    /^created_by\(Work, Artist\): Relates a work to the artist who made it\. {2}e\.g\. created_by\(work_0, person_0\)$/m,
-  );
+  // A description replaces the example fact.
+  assert.match(s.text, /^created_by\(Work, Artist\): Relates a work to the artist who made it\.$/m);
   assert.match(s.text, /^made_at\(Work, Location\) {2}e\.g\./m);
   // Compact predicates stay compact in the system prompt...
   assert.match(s.text, /^\(Thing, Thing2\): rented_by, sold_at$/m);
@@ -86,10 +84,12 @@ test("declared roles win over inferred ones; descriptions only on main predicate
   assert.deepEqual([s.stats.described, s.stats.describedInText, s.stats.declaredRoles], [2, 1, 3]);
 });
 
-test("REWIND's rules are the ones its benchmark results were measured with", () => {
-  const sha256 = createHash("sha256").update(buildRules(chatbot.terms)).digest("hex");
-  // config.prompt.sha256.rules of a benchmark run. If this changes, bump PROMPT_VERSION and run the benchmark.
-  assert.deepEqual([PROMPT_VERSION, sha256], ["nl2dsl-prompt/run14", "4d39ac12362a65f1e1e458038d92a4291dcdb06a89a503ed28fa262a66f6e59c"]);
+test("REWIND's prompt is the one its benchmark results were measured with", async () => {
+  const { db } = await loadBeingDB();
+  const prompt = buildPrompt(await buildSchema(db), chatbot);
+  const sha256 = createHash("sha256").update(JSON.stringify(prompt.messages("<question>"))).digest("hex");
+  // config.prompt.sha256.messages of a benchmark run. If this changes, bump PROMPT_VERSION and run the benchmark.
+  assert.deepEqual([PROMPT_VERSION, sha256], ["nl2dsl-prompt/run15", "976de59a8207b700a1075523d24bd69f083de1600aaef346a0c23c86cc9fefe9"]);
 });
 
 test("without terms the rules name no dataset's predicates", () => {
@@ -107,10 +107,7 @@ test("the pinned dataset's annotations reach the system prompt and repairs", asy
   const schema = await buildSchema(db);
   const prompt = buildPrompt(schema, chatbot);
   const line = prompt.system.split("\n").find((l) => l.startsWith("created_by("));
-  assert.equal(
-    line,
-    "created_by(Work, Artist): Relates a work to the artist or artist group who made it.  e.g. created_by(contortions, mike_stubbs)",
-  );
+  assert.equal(line, "created_by(Work, Artist): Relates a work to the artist or artist group who made it.");
   assert.equal(schema.stats.describedInText, schema.stats.detailed, "every main predicate is described");
   // The interactive page, eval page and benchmark all send prompt.messages(question).
   assert.equal(prompt.messages("q")[0].content, prompt.system);

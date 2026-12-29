@@ -1,9 +1,8 @@
-// Model-free checks, in Node against the same beingdb-wasm build:
-//   node eval/check-references.mjs              validate references, examples and the scorer
-//   node eval/check-references.mjs run.json     re-score a run exported from eval.html
-//   --questions <path>                          question file [eval/questions.json]
+// Model-free checks, in Node over the benchmark's dataset:
+//   npm run check-eval                   validate references, examples and the scorer
+//   npm run check-eval -- run.json       re-score a run exported from eval.html
+//   --questions <path>                   another question file
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import assert from "node:assert/strict";
 import { loadBeingDB, chatbot } from "./node-beingdb.mjs";
@@ -13,13 +12,11 @@ import { scoreItem, summarise, matchColumns } from "./src/score.js";
 import { buildAnalysisContext, classifyAttempt } from "./src/analysis.js";
 import { loadSuite } from "./scripts/lib/suite.mjs";
 
-const { values: opts, positionals } = parseArgs({
-  options: { questions: { type: "string", default: fileURLToPath(new URL("./questions.json", import.meta.url)) } },
-  allowPositionals: true,
-});
+const { values: opts, positionals } = parseArgs({ options: { questions: { type: "string" } }, allowPositionals: true });
 const { db, summary } = await loadBeingDB();
-const { items, environmentFingerprint } = JSON.parse(readFileSync(opts.questions, "utf8"));
-assert.equal(summary.environmentFingerprint, environmentFingerprint, `dataset changed since ${opts.questions} was written`);
+const suite = loadSuite(opts.questions);
+const { items } = suite;
+assert.equal(summary.environmentFingerprint, suite.environmentFingerprint, `dataset changed since ${suite.file} was written`);
 
 const fake = async (dsl, status = "ok") => {
   const reply = status === "ok" ? { status, dsl } : { status, reason: "" };
@@ -49,7 +46,6 @@ for (const ex of chatbot.examples) {
 const schema = await buildSchema(db);
 buildPrompt(schema, chatbot);
 const ctx = await buildAnalysisContext(db, schema);
-const suite = loadSuite(opts.questions); // throws if questions.json no longer matches eval/suite.json
 
 let supported = 0;
 const countMismatches = [];

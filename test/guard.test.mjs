@@ -1,18 +1,14 @@
 // The grounding check must pass every benchmark question's reference query, and catch made-up names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { queryConstants, ungroundedConstants, relevanceMessages } from "../src/guard.js";
-
-const questions = (file) => JSON.parse(readFileSync(new URL(`../eval/${file}`, import.meta.url), "utf8")).items;
+import { loadSuite } from "../eval/scripts/lib/suite.mjs";
 
 test("reference queries only use names their questions mention", () => {
-  const flagged = [];
-  for (const file of ["questions.json", "questions-v2.json"])
-    for (const q of questions(file).filter((q) => q.reference)) {
-      const bad = ungroundedConstants(q.question, q.reference);
-      if (bad.length) flagged.push(`${file} ${q.id}: ${bad.join(", ")}`);
-    }
+  const flagged = loadSuite()
+    .items.filter((q) => q.reference)
+    .map((q) => [q.id, ungroundedConstants(q.question, q.reference)])
+    .filter(([, bad]) => bad.length);
   assert.deepEqual(flagged, []);
 });
 

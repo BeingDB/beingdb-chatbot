@@ -17,7 +17,7 @@ import { modelSpecificRequest } from "../../../src/generator.js";
 import { ANALYSIS_VERSION } from "../../src/analysis.js";
 import { REPAIR_POLICIES, MAX_DETERMINISTIC_PASSES, resolveRepairPolicy } from "../../../src/pipeline.js";
 
-// Defaults reproduce the final experiment configuration (run 8).
+// The chatbot's own settings: its question set, repair policy and decoding.
 export const DEFAULTS = {
   runs: 1,
   browser: "chrome",
@@ -259,7 +259,6 @@ export async function runBenchmark(options, { log = console.log, signal } = {}) 
     labels: { machine: o.machine ?? null, modelLabel: o.modelLabel ?? null, condition: o.condition, notes: o.notes ?? null },
     suite: {
       id: suite.id,
-      registered: suite.registered,
       file: suite.file,
       sha256: suite.sha256,
       itemsSha256: suite.itemsSha256,

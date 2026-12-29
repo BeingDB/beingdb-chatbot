@@ -28,7 +28,7 @@ jobs:
         run: scripts/download-beingdb.sh
 
       - run: npm test
-      - run: npm run check-eval -- --questions eval/questions-v4.json
+      - run: npm run check-eval
 
       - name: Check out the pinned REWIND facts
         run: |

@@ -53,15 +53,17 @@ Built at startup from BeingDB only (about 10-30 ms in the browser):
 
 - **Classes**: unary atom predicates with at least 20 facts (`person`, `work`,
   `venue`, `organisation`, `exhibition`), with their members fetched by query.
-- **Main predicates** (at least 5 facts, 31 of 168): name, a role name per
-  argument, the declared description (if any) and the first example fact from
-  `predicates()`. A role is the one declared in the pack (`role` in
+- **Main predicates** (at least 5 facts): name, a role name per
+  argument, and the declared description. A predicate without a description gets its
+  first example fact from `predicates()` instead: for a small model, which fact is
+  shown changes answers to unrelated questions
+  ([measured](benchmarking.md#example-facts)). A role is the one declared in the pack (`role` in
   `predicates()`); for undeclared arguments it is inferred: the class that at
   least 80% of that position's values belong to (`Work`, `Person`), two classes
   for mixed columns (`WorkOrPerson`), `Thing` otherwise, or the literal type
   (`Year`, `Text`, `Number`). Roles are written as variables so the model can
   copy them: `created_by(Work, Artist): Relates a work to the artist or artist
-  group who made it.  e.g. created_by(static_acceleration, david_critchley)`.
+  group who made it.`
 - **Other predicates** (137 with fewer than 5 facts): names grouped by argument
   shape, e.g. `(Thing, Year): began_in, started_by, ...`. Their declared roles
   and descriptions are not listed here (that would add ~9,400 chars); they
@@ -69,11 +71,7 @@ Built at startup from BeingDB only (about 10-30 ms in the browser):
   descriptions for every predicate.
 
 Change the pack and the context, grammar and signatures change with it. The
-`environmentFingerprint` is checked against `eval/questions.json` (or the file
-given with `--questions`; `eval/questions-annotated.json` holds the same
-questions for the annotated pack's fingerprint, `eval/questions-v2.json` the
-63-question set for BeingDB 0.4, `eval/questions-v3.json` the 66-question set
-with aggregates, and `eval/questions-v4.json` the same questions over the cleaned pack, the current set).
+`environmentFingerprint` is checked against the benchmark's question file.
 
 Print the exact prompt with `node eval/show-prompt.mjs [--grammar]`.
 
@@ -226,10 +224,9 @@ The three policies are one option, `--repair-policy model|db-guided|proven-only`
 
 ## Evaluation method
 
-`eval/questions.json`: 50 questions; `eval/questions-v2.json` has 63 (51
-supported, 12 unsupported) and `eval/questions-v3.json` and `eval/questions-v4.json` (the current set) 66 (55
-supported, 11 unsupported; see
-[question sets](benchmarking.md#question-sets-data-fingerprints-and-prompt-versions)). Each supported item has a reference query
+The question set, `eval/datasets/rewind-interviews/questions.json`, has 66 questions
+(55 supported, 11 unsupported; see
+[the question set](benchmarking.md#the-question-set-and-its-data)). Each supported item has a reference query
 (checked by `npm run check-eval` to be valid, non-empty, and to return the
 recorded number of rows), the predicates it needs, tags, and optionally `key`
 (the reference variables that form the answer; others may be omitted) and
@@ -265,6 +262,11 @@ WASM build (`node eval/check-references.mjs report.json`); both agree.
 BeingDB error of an `eval/eval.html` report.
 
 ## Experiment log
+
+This log ends with the runs before the repository was consolidated in December 2026.
+The question files, options and tools it names are in the Git history, up to
+[v0.1.0](https://github.com/beingdb/beingdb-chatbot/tree/v0.1.0). For the current
+baseline, see [benchmarking](benchmarking.md#baseline).
 
 The reports linked below were kept in the repository up to commit
 [3494218](https://github.com/beingdb/beingdb-webllm/tree/349421841baa949de780054aeb788fdc9e3977b3/eval/results);

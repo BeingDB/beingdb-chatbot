@@ -1,7 +1,7 @@
 // node --test: the question pipeline, with scripted model replies over the pinned REWIND data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { loadSuite } from "../eval/scripts/lib/suite.mjs";
 import { ask, MAX_DETERMINISTIC_PASSES } from "../src/pipeline.js";
 import { buildSchema } from "../src/schema.js";
 import { buildPrompt } from "../src/prompt.js";
@@ -64,8 +64,8 @@ test("a correct candidate costs one model call in both conditions", async () => 
   }
 });
 
-// The current suite (v4, over the linked data): counts (c), contains (s) and aggregates (a).
-const suite = new Map(JSON.parse(readFileSync("eval/questions-v4.json", "utf8")).items.map((i) => [i.id, i]));
+// The benchmark's questions: counts (c), contains (s) and aggregates (a).
+const suite = new Map(loadSuite().items.map((i) => [i.id, i]));
 const isCorrect = async (id, r) => (await scoreItem(suite.get(id), r, db)).correct;
 
 test("a count query runs end to end and scores against the current suite", async () => {

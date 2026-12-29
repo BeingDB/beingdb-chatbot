@@ -89,8 +89,10 @@ export async function buildSchema(db) {
     const roles = p.arity === 1 && !p.arguments[0].role ? [pascal(p.name)] : await argumentRoles(db, p, classes);
     detailSigs.push(`${p.name}(${roles.join(", ")})`);
   }
+  // Which fact is shown sways a small model's answers, so a description replaces the example.
+  const hasExample = (p) => !p.description && p.examples.length > 0;
   const detailLines = detailed.map((p, i) => {
-    const ex = p.examples[0] ? `  e.g. ${p.name}(${p.examples[0].map(literal).join(", ")})` : "";
+    const ex = hasExample(p) ? `  e.g. ${p.name}(${p.examples[0].map(literal).join(", ")})` : "";
     return `${described(detailSigs[i], p)}${ex}`;
   });
 
@@ -106,7 +108,7 @@ export async function buildSchema(db) {
 
   const anyDescribed = detailed.some((p) => p.description);
   const text =
-    `Main predicates, with argument roles${anyDescribed ? ", a description" : ""} and a real example fact:\n${detailLines.join("\n")}` +
+    `Main predicates, with argument roles${anyDescribed ? ", a description" : ""}${detailed.some(hasExample) ? " and a real example fact" : ""}:\n${detailLines.join("\n")}` +
     (groupLines.length ? `\n\nOther predicates (few facts each), grouped by arguments:\n${groupLines.join("\n")}` : "");
 
   // Repair messages list only the few predicates an error mentions, so these

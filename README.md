@@ -49,7 +49,7 @@ a complete example.
      workflow_dispatch:
    jobs:
      site:
-       uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.1.0
+       uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.2.0
        permissions:
          contents: read
          pages: write
@@ -182,8 +182,7 @@ the same machine:
 
 ```sh
 npm test                                                      # no model needed
-npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC \
-  --machine "<your machine>" --questions eval/questions-v4.json
+npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC --machine "<your machine>"
 npm run compare -- <run> <run>
 ```
 

@@ -10,7 +10,8 @@ const UNSUPPORTED = "UNSUPPORTED: ";
 // run13: sum/avg/min/max (BeingDB 0.5.0) in the rules, grammar and examples.
 // run14: counting is always allowed; check the predicates before refusing; a people-count example;
 // the "studied at a college" example uses educated_at (pack v4 merged studied_at into it).
-export const PROMPT_VERSION = "nl2dsl-prompt/run14";
+// run15: no example facts for predicates that have a description.
+export const PROMPT_VERSION = "nl2dsl-prompt/run15";
 
 // What the rules use as illustrations; chatbot.json's "terms" replaces them with the dataset's own.
 export const DEFAULT_TERMS = {

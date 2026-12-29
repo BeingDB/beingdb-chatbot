@@ -8,7 +8,7 @@ policy makes the chatbot better or worse.
 ## What is measured
 
 The task has 66 questions over the REWIND dataset
-(`eval/questions-v4.json`): 55 answerable and 11 deliberately unsupported.
+(`eval/datasets/rewind-interviews/questions.json`): 55 answerable and 11 deliberately unsupported.
 
 - An answerable question is correct if BeingDB returns the same answer rows
   for the generated query as for a trusted reference query.
@@ -40,8 +40,8 @@ or Edge with WebGPU and `shader-f16`.
 Model-free checks, which need no GPU:
 
 ```sh
-npm test                                                         # chatbot and summary tests against the linked runtime
-npm run check-eval -- --questions eval/questions-v4.json         # reference queries + scorer against the linked pack
+npm test                 # chatbot and summary tests
+npm run check-eval       # reference queries, worked examples and the scorer
 ```
 
 **List models**
@@ -54,8 +54,7 @@ npm run models -- --filter qwen
 **Probe a model** (does it load, fit and generate?) before a full run:
 
 ```sh
-npm run benchmark -- --probe --model <MODEL-ID> \
-  --machine "<MACHINE DESCRIPTION>" --questions eval/questions-v4.json
+npm run benchmark -- --probe --model <MODEL-ID> --machine "<MACHINE DESCRIPTION>"
 ```
 
 The probe ends with status `probe_ok`. Otherwise it reports `incompatible` or
@@ -63,33 +62,22 @@ The probe ends with status `probe_ok`. Otherwise it reports `incompatible` or
 `~/.cache/beingdb-webllm/browser-profiles/`; keep the default port, 8010, so
 the cache is reused.
 
-**Run a candidate model** under the reference condition:
+**Run a model** under the reference condition, which is the default:
 
 ```sh
-npm run benchmark -- \
-  --model <MODEL-ID> \
-  --machine "<MACHINE DESCRIPTION>" \
-  --questions eval/questions-v4.json \
-  --repair-policy proven-only \
-  --condition annotated-v3-proven-repairs
+npm run benchmark -- --model <MODEL-ID> --machine "<MACHINE DESCRIPTION>"
 ```
 
-**Run the reference model** with the same command and
-`--model Llama-3.2-3B-Instruct-q4f16_1-MLC`. Do this on every new machine and
-after any meaningful change to the pack, prompt, grammar, pipeline or WebLLM
-version.
+**Run the reference model**, `Llama-3.2-3B-Instruct-q4f16_1-MLC`, on every new
+machine and after any meaningful change to the pack, prompt, grammar, pipeline or
+WebLLM version.
 
 **Several models** in one go: `npm run benchmark:matrix -- --models eval/models/benchmark-models.json`,
 with the same options minus `--model`.
 
-The bare form, `npm run benchmark -- --model <MODEL-ID>`, uses the historical
-baseline question file. That file is pinned to the pre-annotation pack, so it
-stops as `incompatible` with the current data, by design.
-
-`eval/eval.html` (served by `npm run serve`) runs the original 50 questions
-interactively in the page and saves a report to `eval/results/`. It uses
-`eval/questions.json`; use it for exploring, and
-`npm run benchmark` for comparisons.
+`eval/eval.html` (served by `npm run serve`) runs the same questions
+interactively in the page and saves a report to `eval/results/`. Use it for
+exploring, and `npm run benchmark` for comparisons.
 
 ## Reference model and reference condition
 
@@ -104,7 +92,7 @@ The **reference condition** is everything besides the model and machine:
 
 | | |
 |---|---|
-| Questions | `eval/questions-v4.json` (66 items) |
+| Questions | `eval/datasets/rewind-interviews/questions.json` (66 items) |
 | Data | the pinned REWIND dataset in `eval/datasets/rewind-interviews/`, and the installed `beingdb-wasm` |
 | Prompt and grammar | the current `src/prompt.js` and `src/grammar.js`, the predicate declarations, and the dataset's `chatbot.json` (`terms` and `examples`) |
 | Repair policy | `proven-only`, also the chatbot's default |
@@ -130,11 +118,42 @@ repairs and model repairs separately. Proven repairs help some models more
 than others, so **keep the repair policy fixed across model comparisons**.
 Details: [repair policies](#pipeline-conditions-and-cost-metrics).
 
-**Past results.** On an 8 GB M1 MacBook Air with WebLLM 0.2.85, Llama-3.2-3B
-scored 31/63 under the previous condition (Run 12: `eval/questions-v2.json`,
-prompt run12; about 23 s per question). That is a
-historical data point, not a target; the runs behind it and earlier model
-comparisons are described in the [experiment log](internals.md#experiment-log).
+## Baseline
+
+Llama 3.2 3B, WebLLM 0.2.89, Chrome 159, Mac mini M6 (32 GB), 29 December 2026.
+beingdb-wasm 0.6.0, REWIND 1.0.0 (`sha256:7b07a581…`), prompt run15:
+
+| | |
+|---|---|
+| Overall | 41/66 |
+| Answerable questions | 33/55 |
+| Unsupported questions recognised | 8/11 |
+| Valid query, first attempt / after repair | 49/55, 54/55 |
+| Model calls | 73, of which 7 repairs |
+| Prompt | 2,389 tokens |
+| Median time per question | 5.4 s |
+
+Measure your own before comparing: scores can differ between machines, browsers and
+WebLLM versions.
+
+### Example facts
+
+Until prompt run15, the model was also shown one example fact for each main predicate.
+Four runs on the same machine differed only in those facts:
+
+| Example facts | Overall | Answerable | Prompt tokens |
+|---|---|---|---|
+| December's data | 42/66 | 34/55 | 3,045 |
+| the same facts, reordered by BeingDB 0.5.3 | 37/66 | 29/55 | 3,078 |
+| the second example of each predicate | 36/66 | 29/55 | |
+| none (now the default) | 41/66 | 33/55 | 2,389 |
+
+So a change of a few points can come from an unrelated detail of the prompt. A test
+fails when REWIND's prompt changes in any way, as a reminder to run the benchmark
+again. This was measured with one model and one dataset.
+
+With general wording in the rules instead of REWIND's `terms`, and the reordered
+facts, the score was 35/66, against 37.
 
 ## Keeping up with WebLLM
 
@@ -234,7 +253,7 @@ eval/scripts/benchmark.mjs          CLI (options, exit codes)
   eval/scripts/lib/runner.mjs       one run: server, browser, page driving, files
     scripts/lib/server.mjs          the same static server as `npm run serve` (started or reused)
     eval/scripts/lib/provenance.mjs git state, package versions, artefact hashes, host facts
-    eval/scripts/lib/suite.mjs      question file -> suite id + sha256 (eval/suite.json)
+    eval/scripts/lib/suite.mjs      question file -> suite id + sha256
     playwright-core                 launches the locally installed Chrome/Edge (no bundled browser)
       eval/benchmark.html           thin page exposing window.bench
         eval/src/benchmark.js       load model, smoke check, run one question, report environment
@@ -311,69 +330,36 @@ page hidden during questions, model-specific request fields.
 
 `--probe` stops after these checks and the smoke generation.
 
-## Question sets, data fingerprints and prompt versions
+## The question set and its data
 
-A question file is pinned to one BeingDB `environmentFingerprint`. The
+The questions (`eval/datasets/rewind-interviews/questions.json`, suite
+`rewind-nl2dsl-annotated-v4`) sit next to the dataset they were written for, and are
+pinned to its BeingDB `environmentFingerprint`. The
 fingerprint covers predicate names, arities, observed types and any declared
 roles, semantic types and descriptions. Annotating predicates therefore
 changes it even when no fact changes.
 
-- `eval/questions.json` (suite `rewind-nl2dsl-v1`, registered in
-  `eval/suite.json`) is the pre-annotation fingerprint and is never edited.
-- `eval/questions-annotated.json` has the same 50 items (same `itemsSha256`)
-  with the annotated pack's fingerprint. Pass it with `--questions`. It is
-  recorded as suite `custom:questions-annotated.json` and as a non-default
-  setting.
-- `eval/questions-v2.json` (suite `rewind-nl2dsl-annotated-v2`) is the
-  annotated suite for BeingDB 0.4.0. Counting (`count(Var)`): `u03` ("How many
-  works did George Barber create?") is answerable and becomes `c01`, and `c02`-`c04`
-  add a grouped count, a count that must be distinct through a join (21 work-venue
-  rows, 12 works) and a ranking by count. Text search (`contains`): `s01`-`s04` find
-  things by part of a value or an atom's name, one of them combined with a count.
-  An audit before Run 12 added `alternatives`: further reference queries that are
-  also correct because the pack names one entity in several ways (`arts_council`,
-  `arts_council_of_great_britain` and `received_funding_from` in `e09`/`m05`/`h01`;
-  the three Tate atoms in `e15`/`h06`; `educated_at`/`studied_at` in `m06`;
-  `year_created` subjects that are not works in `c02`/`c06`). An answer is correct
-  if it matches the reference or any alternative, and the verdict records which
-  (`alternative`, 1-based). `u12` ("Which artist has made the most works?") had
-  become answerable and duplicated `c04`, so it now asks for a count filter; `m15`
-  (earliest year), `c05`-`c06`, `s05`-`s06` and `u13` (a ratio) were added.
-  63 items: 51 supported, 12 unsupported. Pass it with `--questions`.
-- `eval/questions-v3.json` (suite `rewind-nl2dsl-annotated-v3`) is v2 for
-  BeingDB 0.5.0's `sum`/`avg`/`min`/`max`, with the same fingerprint. `u04`
-  ("What is the average duration of the works?") is answerable and becomes `a01`;
-  running times are recorded under both `duration_minutes` and `length_minutes`, so
-  it accepts either or both as alternatives. `a02` (one artist's first and last
-  years), `a03` (each artist's earliest year) and `a04` (the latest year; works-only
-  years accepted, as in `c02`/`c06`) were added. `u12` (a count filter) and `u13`
-  (a ratio) stay unsupported. 66 items: 55 supported, 11 unsupported. Every other
-  item is unchanged from v2.
-- `eval/questions-v4.json` (suite `rewind-nl2dsl-annotated-v4`) has v3's questions
-  over the cleaned pack (beingdb-rewind-interviews a561d79, fingerprint
-  `sha256:1776a24b…`): duplicate entity atoms and synonym predicates were merged
-  (168 -> 114 predicates, 1,842 -> 1,778 facts). With one Arts Council atom,
-  education under `educated_at` only, running times under `duration_minutes` only
-  and `year_created` holding works only, `e09`/`m05`/`h01` use
-  `arts_council_of_great_britain` and lose their alternatives, `m06` and `a01` lose
-  theirs, and the `c02`/`c06`/`a04` alternatives that now return the reference's
-  rows are dropped; `e17` uses `maidstone_college_of_art`. Thirteen `expectCount`s
-  changed with the data, e.g. `m09` (Elsa Stansfield's 1980s works) from 1 to 5
-  once her facts under `elsa` joined. The Tate atoms (`e15`/`h06`) are unchanged.
-  Runs on v3 and v4 are not directly comparable: the answers changed with the data.
-  The pipeline replay tests (`test/replay.test.mjs`) load the v3 data from
-  `eval/test/fixtures/rewind-72f26c.browser.json.gz` so recorded runs still replay.
-- `npm run check-eval -- --questions <file>` checks references, examples and
-  the scorer against the linked build for any of these files.
+- The ids show the kind of question: `e` easy, `m` medium, `h` hard, `c` counting,
+  `s` text search (`contains`), `a` sums, averages, earliest and latest, and `u`
+  unsupported.
+- `alternatives` lists further reference queries that are also correct, because the
+  data names one thing in several ways (such as the three Tate atoms in `e15` and
+  `h06`). The verdict records which one matched (`alternative`, 1-based).
+- If the questions change, give the file a new `suite` name. Every run also records
+  the file's hash.
+- `npm run check-eval` checks the references, worked examples and scorer.
+  `--questions <file>` uses another file, here and in the benchmark.
 
-A data fingerprint shows which pack was loaded, not what the model saw. To
-attribute a change to the prompt, compare `config.prompt.version` and
-`config.prompt.sha256` (`schemaText`, `systemPrompt`) between runs. The first
-`annotated-predicates` run had a new fingerprint but the run-8
-`systemPrompt` hash, because the runtime dropped the annotations.
-`node eval/diagnose-annotations.mjs --run <run dir>` checks that declarations
-reach the WASM runtime, the schema text and repair signatures. It also checks
-that the run recorded this prompt and that the prompt differs from run 8.
+Earlier sets (50 to 66 questions over older data) are in the Git history, up to
+[v0.1.0](https://github.com/beingdb/beingdb-chatbot/tree/v0.1.0/eval).
+The replay tests (`test/replay.test.mjs`) keep the data their recorded runs used, in
+`eval/test/fixtures/`.
+
+**The fingerprint does not identify the data.** It leaves out the facts and their
+order, and the model is shown the first example fact of each main predicate. To see
+whether two runs gave the model the same prompt, compare `config.prompt.sha256`
+(`messages`, or `schemaText` for the schema alone); for the data, compare the
+dataset's checksum in `provenance.artefacts.dataset`.
 
 ## Result files and schema `beingdb-webllm-benchmark/v1`
 
@@ -392,7 +378,7 @@ that the run recorded this prompt and that the prompt differs from run 8.
 ```
 schema, runId, status, error, startedAt, finishedAt
 labels        { machine, modelLabel, condition, notes }        human-supplied only
-suite         { id, registered, file, sha256, itemsSha256, environmentFingerprint, partial, questionIds }
+suite         { id, file, sha256, itemsSha256, environmentFingerprint, partial, questionIds }
 model         { id, label, record (WebLLM registry entry), load, smoke, warmup }
   load        { cachedBefore, cachedAtLoad, coldCacheRequested, deletedFromCache, loadMs,
                 phases {download, cache_read, shader_compile, other: {firstMs,lastMs,events}},
@@ -484,18 +470,18 @@ prefix and should keep reading v1.
 
 `--repair-policy` changes only the repair loop, never the prompt or decoding:
 
-- `model` (default, Run 9): `BeingDB.query`; validation errors go back to the model.
+- `model` (Run 9): `BeingDB.query`; validation errors go back to the model.
 - `db-guided` (Run 10, also `--db-guided-repair`): BeingDB diagnoses each reply
   (`BeingDB.diagnose`), repairs it can prove are applied without a model call,
   and the model is asked again for invalid queries (with diagnostics) and for
   empty results BeingDB proves wrong.
-- `proven-only` (Run 11): the same proven repairs, then exactly Run 9's path;
+- `proven-only` (default, Run 11): the same proven repairs, then exactly Run 9's path;
   an empty result never triggers a model call.
 
 | Policy | Proven BeingDB repairs | Model repair of invalid queries | Model asked again when BeingDB proves a valid query empty | Model sees BeingDB diagnostics |
 |---|---|---|---|---|
-| `model` (default) | no | yes (run 9 message) | no | no |
-| `proven-only` | yes | yes (run 9 message, unchanged) | no | no |
+| `model` | no | yes (run 9 message) | no | no |
+| `proven-only` (default) | yes | yes (run 9 message, unchanged) | no | no |
 | `db-guided` | yes | yes (with diagnostics) | yes (`UNSUPPORTED` allowed) | yes |
 
 **Model repair** sends BeingDB's validation errors back to the model: one
@@ -545,6 +531,9 @@ compare directly. Under `db-guided` and `proven-only` a "first attempt" is
 the first model reply after any proven BeingDB repair (still one model call).
 
 ### Past conditions
+
+The question files, options and tools named in this section are in the Git history, up
+to [v0.1.0](https://github.com/beingdb/beingdb-chatbot/tree/v0.1.0).
 
 A condition is the question file and pack, schema metadata, prompt, grammar,
 repair policy, decoding settings, WebLLM version and harness code. Only the

@@ -1,5 +1,5 @@
 // Load saved benchmark runs for compare/export: a run directory (run.json +
-// questions.jsonl [+ annotations.jsonl]), or a legacy eval.html report (runs 2-8),
+// questions.jsonl [+ annotations.jsonl]), or a report saved by eval.html,
 // which is re-analysed in Node with the same analysis code and BeingDB build.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";

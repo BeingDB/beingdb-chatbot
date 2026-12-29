@@ -21,8 +21,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const mark = (b) => (b === undefined ? "" : b ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>');
 
 const { db, summary: dbSummary, timings: dbTimings, schema, prompt } = await setupDatabase(log, await loadConfig());
-const { items, environmentFingerprint } = await (await fetch("questions.json")).json();
-if (dbSummary.environmentFingerprint !== environmentFingerprint) log("Warning: dataset fingerprint differs from questions.json");
+const { items, environmentFingerprint } = await (await fetch("../data/questions.json")).json();
+if (dbSummary.environmentFingerprint !== environmentFingerprint) log("Warning: the questions were written for different data");
 const ids = params.get("ids")?.split(",");
 const selected = ids ? items.filter((i) => ids.includes(i.id)) : items;
 const maxRepairs = params.has("repairs") ? Number(params.get("repairs")) : MAX_REPAIRS;
