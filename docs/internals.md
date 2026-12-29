@@ -739,11 +739,11 @@ Reports:
 [Llama rerun](https://github.com/beingdb/beingdb-webllm/tree/349421841baa949de780054aeb788fdc9e3977b3/eval/results/benchmarks/20261009T102014Z_macbook-air-m1-8gb_Llama-3.2-3B-Instruct-q4f16_1-MLC/),
 [Hermes 3](https://github.com/beingdb/beingdb-webllm/tree/349421841baa949de780054aeb788fdc9e3977b3/eval/results/benchmarks/20261009T095637Z_macbook-air-m1-8gb_Hermes-3-Llama-3.2-3B-q4f16_1-MLC/).
 
-### Run 13: sums, averages, minimum and maximum (current reference condition)
+### Run 13: sums, averages, minimum and maximum
 
 66 questions (`eval/questions-v3.json`), prompt run 13 (`sum`/`avg`/`min`/`max`),
-`proven-only`, BeingDB/`beingdb-wasm` 0.5.0. Not yet run. Compare with Run 12 on
-the 62 questions the two sets share, and report `a01`-`a04` separately; see
+`proven-only`, BeingDB/`beingdb-wasm` 0.5.0. Llama-3.2-3B scored 37/66: 30/55
+supported, 7/11 unsupported. Details, and Run 14:
 [past conditions](benchmarking.md#past-conditions).
 
 ### Run 12: counting and text search

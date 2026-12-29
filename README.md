@@ -36,25 +36,68 @@ a complete example.
 
 1. Create a new **public** repository (GitHub Pages is free only for public ones).
 2. Open **Settings → Pages** and set **Source** to **GitHub Actions**.
-3. Add your facts and the two settings files, described below, with **Add file →
-   Create new file**.
-4. Add `.github/workflows/publish.yml`:
+3. Add the four files below with **Add file → Create new file**, typing the whole name,
+   folders included. This is a complete, tiny chatbot: publish it first, then replace
+   the facts and settings with your own.
 
-   ```yaml
-   name: Publish
-   on:
-     push:
-       branches: [main]
-     pull_request:
-     workflow_dispatch:
-   jobs:
-     site:
-       uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.2.0
-       permissions:
-         contents: read
-         pages: write
-         id-token: write
-   ```
+`predicates/created_by.pl`:
+
+```prolog
+%! created_by(Work, Artist)
+% Relates a work to the artist or artist group who made it.
+created_by(absence_of_satan, george_barber).
+created_by(tape_tape, kevin_atherton).
+```
+
+`dataset.json`, with your own repository's address:
+
+```json
+{
+  "id": "my-facts",
+  "version": "1.0.0",
+  "title": "My facts",
+  "license": "CC-BY-4.0",
+  "attribution": "Your name",
+  "repository": "https://github.com/you/my-facts"
+}
+```
+
+`chatbot.json`:
+
+```json
+{
+  "title": "My chatbot",
+  "tagline": "Ask about video art",
+  "topic": "video artists and their works",
+  "greeting": "Hi! Ask me who made what.",
+  "placeholder": "Ask a question…",
+  "suggestions": ["Who created Tape Tape?", "What did George Barber create?"],
+  "examples": [
+    { "question": "Who created Absence of Satan?", "query": "find Artist\nwhere\n  created_by(absence_of_satan, Artist)" },
+    { "question": "What did Kevin Atherton make?", "query": "find Work\nwhere\n  created_by(Work, kevin_atherton)" },
+    { "question": "How many works are there?", "query": "find count(Work)\nwhere\n  created_by(Work, _)" },
+    { "question": "What price did Tape Tape sell for?", "unsupported": "No predicate records prices." }
+  ]
+}
+```
+
+`.github/workflows/publish.yml`:
+
+```yaml
+name: Publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  site:
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.3.0
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+```
 
 Your chatbot is published at `https://<user>.github.io/<repository>/`, and again after
 every change. If a fact or an example is wrong, the run in the **Actions** tab turns
@@ -65,17 +108,9 @@ To move to a newer chatbot, change the version after `@`.
 
 ### Write your facts
 
-One file per kind of fact, for example `predicates/created_by.pl`:
-
-```prolog
-%! created_by(Work, Artist)
-% Relates a work to the artist or artist group who made it.
-created_by(absence_of_satan, george_barber).
-created_by(tape_tape, kevin_atherton).
-```
-
 - **One fact per line**, ending with a full stop. The file is named after the fact
-  (`created_by`), and every fact in it has the same number of values.
+  (`created_by`), holds only that kind of fact, and every fact in it has the same
+  number of values.
 - **The `%!` line names each value**, and the `%` line below it says what the fact
   means. Add both to every file: the language model reads them.
 - **Values:** names are lowercase with underscores (`kevin_atherton`, shown as
@@ -152,18 +187,47 @@ recent **Chrome or Edge on a laptop or desktop**. The first visit downloads the 
 
 The ☰ menu has other models, and **Show technical details on answers**, which shows
 the query, BeingDB's verdict, repairs and timings. `?model=<WebLLM id>` in the address
-chooses any other WebLLM model.
+chooses any other WebLLM model. The menu also shows the versions of the chatbot,
+BeingDB and the facts; quote them when reporting a problem.
+
+## What runs where
+
+| | |
+|---|---|
+| **Your site** (GitHub Pages or any static host) | Only files: the page, BeingDB, WebLLM and your facts. No program runs there |
+| **The visitor's computer** | Everything else: the model, the queries and the answers. Questions are never sent anywhere |
+| **Other sites** | The first visit downloads the model from Hugging Face, and a small WebGPU program for it from GitHub. They see an ordinary download, not the questions |
+
+**Offline:** once the model is downloaded, answering needs no network, so an open page
+keeps working if the connection drops. Opening or reloading the page does need your
+site, because the page itself is not stored for offline use. The browser may delete the
+model when the disk is nearly full; the next visit then downloads it again.
+
+## The projects
+
+| | |
+|---|---|
+| [beingdb](https://github.com/beingdb/beingdb) | The database: checks and compiles facts, runs and repairs queries. Has a command line for working on facts |
+| [beingdb-wasm](https://github.com/beingdb/beingdb-wasm) | The same database for web browsers, ready built, with a JavaScript API and the query explorer |
+| **beingdb-chatbot** (this one) | The chatbot, its benchmark, and the workflow that builds and publishes a site |
+| Your repository, or [beingdb-rewind-interviews](https://github.com/beingdb/beingdb-rewind-interviews) | Facts and settings, no code |
 
 ## Build on your own computer
 
-You need Node 22.7 or later, and the
-[BeingDB](https://github.com/beingdb/beingdb/blob/main/docs/installation.md) version
-the chatbot uses; the build says which if yours differs.
+You need Node 22.7 or later. To run the REWIND chatbot from a checkout:
 
 ```sh
 git clone https://github.com/beingdb/beingdb-chatbot.git
 cd beingdb-chatbot
 npm install
+npm run serve                     # http://localhost:8010/
+```
+
+To build your own facts you also need the
+[BeingDB](https://github.com/beingdb/beingdb/blob/main/docs/installation.md) version
+the chatbot uses; the build says which if yours differs.
+
+```sh
 npm run build -- ../my-facts      # or: BEINGDB=/path/to/beingdb npm run build -- ../my-facts
 npm run serve -- dist/site        # http://localhost:8010/
 ```

@@ -8,6 +8,16 @@ import { after, before, describe, test } from "node:test";
 import { version as runtime } from "beingdb-wasm";
 import { build, checkChatbot, configProblems } from "../scripts/build.mjs";
 import { datasetDir, root } from "../scripts/lib/server.mjs";
+import { CHATBOT_VERSION } from "../src/version.js";
+
+const commit = (repo) => {
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"];
+  for (const args of [["init", "-q"], ["add", "."], ["commit", "-qm", "facts"]]) assert.equal(spawnSync("git", ["-C", repo, ...identity, ...args]).status, 0);
+};
+
+test("the version shown on the page is the package's", () => {
+  assert.equal(CHATBOT_VERSION, JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version);
+});
 
 const found = spawnSync(process.env.BEINGDB || "beingdb", ["--version"], { encoding: "utf8" }).stdout?.trim();
 const skip = found === runtime.beingdb ? false : `needs BeingDB ${runtime.beingdb} (found ${found ?? "none"}); set BEINGDB=/path/to/beingdb`;
@@ -62,8 +72,7 @@ describe("site build", { skip }, () => {
       JSON.stringify({ id: "test-boats", version: "1.0.0", title: "Boats", license: "CC0-1.0", attribution: "Invented", repository: "https://example.org/boats" }),
     );
     configure();
-    const identity = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"];
-    for (const args of [["init", "-q"], ["add", "."], ["commit", "-qm", "facts"]]) assert.equal(spawnSync("git", ["-C", repo, ...identity, ...args]).status, 0);
+    commit(repo);
     await build(repo, site);
   });
   after(() => rmSync(work, { recursive: true, force: true }));
@@ -71,6 +80,22 @@ describe("site build", { skip }, () => {
   test("a site has the page, the runtime, WebLLM and the dataset", () => {
     for (const f of ["index.html", "src/app.js", "runtime/beingdb.js", "runtime/version.js", "runtime/main.bc.wasm.js", "vendor/web-llm/index.js", "data/chatbot.json", "data/manifest.json", "data/test-boats.browser.json"])
       assert.ok(existsSync(path.join(site, f)), f);
+  });
+
+  test("the README's guide makes a working chatbot from an empty repository", async () => {
+    const readme = readFileSync(path.join(root, "README.md"), "utf8");
+    const guide = path.join(work, "guide");
+    const files = ["predicates/created_by.pl", "dataset.json", "chatbot.json", ".github/workflows/publish.yml"];
+    for (const file of files) {
+      const block = readme.split(`\n\`${file}\``)[1]?.match(/```\w+\n([\s\S]*?)```/)?.[1];
+      assert.ok(block, `the README shows ${file}`);
+      mkdirSync(path.dirname(path.join(guide, file)), { recursive: true });
+      writeFileSync(path.join(guide, file), block);
+    }
+    assert.match(readFileSync(path.join(guide, files[3]), "utf8"), new RegExp(`publish\\.yml@v${CHATBOT_VERSION}\\n`));
+    commit(guide);
+    const { manifest } = await build(guide, path.join(work, "guide-site"));
+    assert.deepEqual([manifest.id, manifest.schema.facts], ["my-facts", 2]);
   });
 
   test("a failed build leaves the earlier site alone", async () => {

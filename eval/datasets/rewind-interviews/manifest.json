@@ -20,10 +20,10 @@
   },
   "source": {
     "repository": "https://github.com/beingdb/beingdb-rewind-interviews",
-    "commit": "7297531cf43b2ee5445b5bb94bab2ba50729f883",
+    "commit": "3e1dc196234bbc9317807008c2ecca31252a5c1e",
     "dirty": false
   },
   "beingdb": {
-    "version": "0.6.0"
+    "version": "0.6.1"
   }
 }

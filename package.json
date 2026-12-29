@@ -1,6 +1,6 @@
 {
   "name": "beingdb-chatbot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A browser chatbot over BeingDB facts: a local WebLLM model writes the query, BeingDB WASM checks and answers it. Includes a benchmark for improving it.",
   "type": "module",
@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@mlc-ai/web-llm": "^0.2.89",
-    "beingdb-wasm": "https://github.com/beingdb/beingdb-wasm/releases/download/v0.6.0/beingdb-wasm-0.6.0.tgz"
+    "beingdb-wasm": "https://github.com/beingdb/beingdb-wasm/releases/download/v0.6.1/beingdb-wasm-0.6.1.tgz"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -5,6 +5,7 @@ import { ask } from "./pipeline.js";
 import { displayValue, words, header, isAggregate, phraseAnswer, answerBlocks } from "./answer.js";
 import { checkRelevance, ungroundedConstants } from "./guard.js";
 import { isGpuLost } from "./errors.js";
+import { CHATBOT_VERSION } from "./version.js";
 
 const $ = (id) => document.getElementById(id);
 const log = (msg) => ($("log").textContent += msg + "\n");
@@ -495,7 +496,9 @@ try {
   ({ db, schema, prompt, summary, manifest } = await setupDatabase(log, config));
   $("dataset").innerHTML =
     `<p>Facts: <a href="${esc(manifest.source.repository)}" target="_blank" rel="noopener">${esc(manifest.title)}</a> ${esc(manifest.version)}. ` +
-    `${esc(manifest.attribution)} Licence: ${esc(manifest.license)}.</p>`;
+    `${esc(manifest.attribution)} Licence: ${esc(manifest.license)}.</p>` +
+    `<p>Versions: chatbot ${esc(CHATBOT_VERSION)}, BeingDB ${esc(db.version.beingdb)}, ` +
+    `${esc(manifest.id)} ${esc(manifest.version)} (${esc(manifest.source.commit.slice(0, 7))}${manifest.source.dirty ? ", modified" : ""}).</p>`;
   $("prompt").textContent =
     prompt.messages("<question>").map((m) => `[${m.role}]\n${m.content}`).join("\n\n") +
     `\n\n[decoding grammar]\n${prompt.format.grammar}`;
