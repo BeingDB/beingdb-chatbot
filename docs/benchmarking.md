@@ -104,9 +104,9 @@ WebLLM version, in its `run.json`.
 **Model comparisons are only meaningful when this condition is kept fixed.**
 `--condition` is just a label and changes nothing. The settings that define
 the condition are recorded in each `run.json` (`config.nonDefault`,
-`config.prompt.sha256`, `config.pipeline`); check them before comparing.
-Earlier conditions (baseline, Runs 9-11) are listed in
-[past conditions](#past-conditions).
+`config.prompt.sha256`, `config.pipeline`); check them before comparing. Earlier
+conditions are described in the
+[v0.3.0 documentation](https://github.com/beingdb/beingdb-chatbot/blob/v0.3.0/docs/benchmarking.md#past-conditions).
 
 **Repair, in brief.** When BeingDB rejects a query, the model can be asked to
 repair it. Under `proven-only`, BeingDB first applies its own repairs, but
@@ -219,7 +219,7 @@ Schemas, metrics and the failure taxonomy are
 
 ## Hardware, provenance and caveats
 
-**Hardware of past runs.** The runs in the experiment log were all made on one machine: a MacBook Air M1
+**Hardware of past runs.** Runs before December 2026 were all made on one machine: a MacBook Air M1
 (`MacBookAir10,1`, 8 GB unified memory, macOS 27), mostly in Chrome 154-155.
 That is where the experiments happened to run, not a requirement or a
 recommendation. The harness exists to compare models across machines. Larger
@@ -529,192 +529,6 @@ are derived from the attempts (one model call and at most one
 `BeingDB.query` per attempt), which is exact for those runs, so older runs
 compare directly. Under `db-guided` and `proven-only` a "first attempt" is
 the first model reply after any proven BeingDB repair (still one model call).
-
-### Past conditions
-
-The question files, options and tools named in this section are in the Git history, up
-to [v0.1.0](https://github.com/beingdb/beingdb-chatbot/tree/v0.1.0).
-
-A condition is the question file and pack, schema metadata, prompt, grammar,
-repair policy, decoding settings, WebLLM version and harness code. Only the
-model and machine should vary within one. `--condition` is a free-text label
-and changes no setting. Compare `suite.sha256`,
-`beingdb.environmentFingerprint`, `config.prompt.sha256`, `config.pipeline`
-and `config.nonDefault` rather than the label.
-
-| Condition | Questions | Prompt | Repair policy | Role |
-|---|---|---|---|---|
-| Baseline (defaults) | `eval/questions.json` | `nl2dsl-prompt/run8` | `model` | historical; needs the pre-annotation pack (`beingdb-wasm` 41c0d8d) |
-| Annotated predicates (Run 9) | `eval/questions-annotated.json` | `nl2dsl-prompt/run9` | `model` | historical ablation; prompt run9 is `beingdb-webllm` 5e28dc5 |
-| Annotated + BeingDB-guided repair (Run 10) | `eval/questions-annotated.json` | `nl2dsl-prompt/run9` | `db-guided` | historical ablation; as Run 9 |
-| Annotated + proven repairs (Run 11) | `eval/questions-annotated.json` | `nl2dsl-prompt/run9` | `proven-only` | previous reference condition; as Run 9 |
-| Annotated v2 + proven repairs (Run 12) | `eval/questions-v2.json` | `nl2dsl-prompt/run12` | `proven-only` | previous reference condition (needs BeingDB/`beingdb-wasm` 0.4.0); Llama 31/63 (below) |
-| Annotated v3 + proven repairs (Run 13) | `eval/questions-v3.json` | `nl2dsl-prompt/run13` | `proven-only` | previous reference condition (needs BeingDB/`beingdb-wasm` 0.5.0); Llama 37/66 (below) |
-| Annotated v4 + proven repairs (Run 14) | `eval/questions-v4.json` | `nl2dsl-prompt/run14` | `proven-only` | reference condition (needs `beingdb-wasm` with the cleaned REWIND data); Llama 41/66, 43/66 with BeingDB 0.5.1 (below) |
-
-Prompt run13 lets the model write `sum(Var)`, `avg(Var)`, `min(Var)` and
-`max(Var)`: the grammar accepts them wherever it accepted `count(Var)`, a rule says
-to use them like `count` for totals, averages, earliest and latest and to keep the
-thing being added up as a variable (BeingDB adds each distinct combination of the
-named variables once, so `duration_minutes(_, Minutes)` would add equal running
-times once), the "unsupported" rule now names arithmetic and filters on a count or
-total, one example uses `min`, and the unsupported "total running time" example
-became an unsupported subtraction. Suite v3 makes `u04` (average duration) the
-answerable `a01` and adds `a02`-`a04`. To separate the prompt from the questions,
-run prompt run12 on v3 as well (check out the commit that adds
-`eval/questions-v3.json`), then compare both on the 62 shared questions and on
-`a01`-`a04`:
-
-```bash
-npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC \
-  --machine "<MACHINE DESCRIPTION>" --questions eval/questions-v3.json \
-  --repair-policy proven-only --condition annotated-v3-proven-repairs-run13-llama
-```
-
-Run 13 with Llama 3.2 3B (`20261106T150229Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`,
-complete, BeingDB/`beingdb-wasm` 0.5.0, on battery with 1.6 GB of swap in use, so
-timings are not representative): 37/66 overall, 30/55 supported, 7/11 unsupported.
-Prompt run12 on v3 was not run separately: with the run12 prompt, the first 24 v3
-questions reproduced the Run 12 v2 run (`20261106T120006Z_…`) exactly, and replaying
-that run's recorded replies through BeingDB 0.5.0 left all 62 shared questions
-unchanged. On those 62, Run 13 scores 35 against Run 12's 30. It gained `e03`,
-`e09`, `m01`, `m03`, `m10`, `m15` (`min(Year)`) and the refusals `u02`, `u05`, `u09`,
-and lost `e07`, `e13`, `c01` (refused although answerable) and `m07`
-(`Work contains "george_barber"`). Of the new items, `a01` (`avg`) and `a04` (`max`)
-are correct; `a02` picked the wrong predicate and `a03` did not group. The model gave
-"Queries cannot filter on a count or total" as the reason for unrelated refusals
-(`u05`, `u10`, `u11`, `u13`), and in the chatbot refused "How many people were
-employed by the BBC?" with it.
-
-Prompt run14 targets those refusals: counting is always allowed and only arithmetic
-or a condition on a count or total is unsupported; the model is told to check the
-predicate names and descriptions before refusing; the subtraction example's reason
-becomes "Queries cannot do arithmetic"; and a plain count over people (`employed_by`)
-is added as an example. A smoke check of an earlier draft
-(`20261106T155133Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`, `--ids` on
-`c01`, `c06`, `e07`, `e12`, `e13`, `u05`, `u10`, `u11`, `u12`, `u13`, so partial)
-got 7/10 against Run 13's 6/10 on the same items: `e13` became correct and refusals
-gave fitting reasons instead of the count one. That draft also had an unsupported
-example "Who had more than five collaborators?" ("Queries cannot filter on a
-count"); the model copied its reason onto `c01` and still did not refuse `u12`, so
-it was removed. The draft's prompt hashes therefore differ from the final run14,
-whose "studied at a college" example also uses `educated_at` because the cleaned
-pack merged `studied_at` into it. Run 14 is measured on suite v4, so it changes
-the prompt and the data at once: compare it with Run 13 overall and per item, and
-read a change on an item whose data changed (the v4 entry above lists them) as
-possibly the data's. It needs a full run:
-
-```bash
-npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC \
-  --machine "<MACHINE DESCRIPTION>" --questions eval/questions-v4.json \
-  --repair-policy proven-only --condition annotated-v4-proven-repairs-run14-llama
-```
-
-Run 14 with Llama 3.2 3B (`20261106T173129Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`,
-complete, 6.5 GB of swap in use at the start, so timings are not representative;
-3,045 prompt tokens): 41/66 overall, 33/55 supported, 8/11 unsupported, against
-Run 13's 37/66 (30/55, 7/11). It gained `e04`, `e07`, `e13`, `m07`, `c01`, `c05`,
-`a02` and `u06`: the refusals of answerable questions that run14 targets
-(`e07`, `e13`, `c01`) are gone, and `e04` benefits from the merged BFI atoms. It
-lost `e03` and `m08` (a constant put into a variable's place; an unrelated
-predicate chain) and `e17` and `h01`, whose data changed: the model guessed
-`maidstone_college` and `arts_council`, atoms the cleaned pack no longer has,
-and `m05` fails the same way. BeingDB reports each as `unknown_constant`, with
-exactly one value at that argument containing the guessed name
-(`maidstone_college_of_art`, `arts_council_of_great_britain`), but
-`proven-only` does not treat that as a proven repair, so the empty result (or,
-under `not`, the unfiltered one in `h01`) stands. Entity grounding is therefore
-the main open problem after the pack cleanup.
-
-BeingDB 0.5.1 adds the `replace_constant` repair for exactly this: an atom that
-occurs in no fact, extended at an underscore by exactly one atom at that
-argument, in any scope (beingdb-wasm repinned to it). Replaying Run 14's
-recorded replies through it, `e17` and `h01` become correct with one model call
-and one proven repair; `m05` gets the atom right but keeps an unrelated clause
-the model added. A new run on BeingDB 0.5.1
-(`20261106T192043Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`, complete)
-confirms it: 43/66 overall, 35/55 supported, 8/11 unsupported. Every first reply is
-identical to the earlier Run 14, and only `e17` and `h01` changed (both now
-correct), with 7 proven repairs in 7 questions (6 then correct) against 4.
-
-Saved runs of the Run 11 condition carry the labels
-`annotated-predicates-proven-repairs-run11`, `…-llama` and `…-hermes`, with
-identical settings and hashes.
-
-Prompt run12 lets the model write `count(Var)` and `Var contains "text"`: the
-decoding grammar accepts `count(Var)` in `find` and `order by` and `contains` with
-quoted text as a clause, the rules say to count "how many" in the query (sums,
-averages, ratios and filters on a count stay unsupported) and, when a question gives only a word or part of a
-name, to use `contains` instead of guessing an atom, and two examples of each show
-them (an overall and a per-group count; `contains` on a text column and on an atom
-column), none of them eval questions or eval predicates' answers. It changes the prompt for every question, so compare
-Run 12 with Run 11 on the 48 items whose question text they share (`u03` became
-`c01` and `u12` was replaced) as well as on the new items; `e09`, `e15`, `m05`,
-`m06`, `h01` and `h06` also accept their alternatives in Run 12, so count those
-separately (`alternative` in the verdict) when comparing. For
-Llama:
-
-```bash
-npm run benchmark -- --model Llama-3.2-3B-Instruct-q4f16_1-MLC \
-  --questions eval/questions-v2.json --repair-policy proven-only \
-  --condition annotated-v2-proven-repairs-run12-llama
-``` Results per condition:
-[experiment log](internals.md#later-runs-npm-run-benchmark-chrome-154155).
-
-From BeingDB 0.1.5 (`beingdb-wasm` built from it), a diagnostic for a constant
-that occurs nowhere in its predicate can end with `Did you mean <value>?` (0.1.6
-only suggests values that are close in spelling or share most of their words). Only the
-`db-guided` policy (Run 10) shows diagnostic messages to the model, so its repair
-messages can differ from runs on older builds, although the recorded Run 10
-replies still reproduce exactly (`test/pipeline.test.mjs`); `model` and
-`proven-only` are unaffected (`proven-only` applies the same proven repairs as
-before). The prompt is unchanged, so `config.prompt.sha256` stays the same: tell
-such runs apart by `provenance.repositories.beingdb` / `beingdb-wasm` commits.
-Execute responses also gain `hasMore` and `truncated`, which scoring ignores.
-
-BeingDB 0.1.7 adds the `unsatisfiable_comparison` diagnostic (a comparison no
-stored value satisfies, such as `Price > 1000` on a retailer column), and an empty
-DSL result now carries the `diagnose` fields. In the recorded Run 10 replies this
-adds lines to the repair messages of `e16` and `u05` only; outcomes, paths, calls and
-proven repairs are unchanged, and the Run 10 replay test tolerates exactly those
-added lines. BeingDB 0.4.1's `contains` hint (a diagnostic for a literal
-that only occurs inside values at its argument ends with advice to use `contains`)
-extends one recorded line (`h02`); the replay test strips exactly that sentence.
-
-A smoke run of the eight new v2 items with Llama 3.2 3B
-(`20261023T175241Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`, `--ids`, so
-partial) got 1/8: the model used `count(...)` for every count question but did not
-group (`c02`), and never used `contains`, writing the searched word as an argument
-instead. It also exposed wrong references (`s01`, `s03`, `s04` targeted small text
-predicates while the main atom predicates `uses_medium`/`exhibited_at` hold most
-matches) and a `db-guided` gap (a zero count is one row, so a provably empty count
-was not treated as empty). The v2 references, the run12 rules and examples (a
-grouped count; `contains` on an atom column) and the pipeline (`provablyEmpty`) were
-changed after it, so that run predates the final v2 suite and prompt.
-
-A second smoke run on the post-smoke-1 v2 suite and prompt
-(`20261023T180602Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`, partial) got
-2/8: the grouped-count example fixed `c02`, while `c03`/`c04` still fail on the
-predicate or entity (a misspelled atom in the wrong argument; `collaborated_with`
-for "created"), as in ordinary questions. Llama 3.2 3B still never used `contains`
-(`s01`-`s04`): it writes the word as an argument constant or picks a predicate by
-name similarity. Treat the `s` items as a capability measure for small models
-rather than tuning the prompt further for them.
-
-Run 12 with Llama 3.2 3B (`20261023T203430Z_macbookair10-1_Llama-3.2-3B-Instruct-q4f16_1-MLC`,
-complete, BeingDB/`beingdb-wasm` 0.4.1, run under `caffeinate -dimsu`): 31/63
-overall, 26/51 supported, 5/12 unsupported. On the 48 items whose question text
-Run 11 shares, it scores 26/48, the same as both Run 11 Llama runs, but not on the
-same items: `e02`, `e05` (using `contains "school"`) and `m06` became correct, and
-`e09` (`Recipient = "Arts Council"`), `m05` (`contains "arts_council"` on an
-interview URL) and `m13` became wrong. The longer prompt therefore moves answers
-without a net change, and the model now uses `contains`, though not always where
-it belongs. New items: 5/15 (`c01`, `c02`, `c06`, `s05`, `u13`); `u12` (a count
-filter) was answered with a count query. No answer needed an alternative
-reference. An earlier attempt (`20261023T183426Z_…`) is kept for the record: it
-was aborted when `u05` timed out after 600 s, most likely because the machine slept
-(a Node replay of the pipeline on that reply takes milliseconds); its 54 completed
-items match the complete run exactly.
 
 ### Timing caveats
 

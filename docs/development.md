@@ -48,8 +48,8 @@ browser and compares the answers with reference answers. Run it before and after
 change, on the same machine.
 
 - [benchmarking.md](benchmarking.md): running and comparing benchmarks.
-- [internals.md](internals.md): prompt, grammar, repair, evaluation method and the
-  experiment log.
+- [internals.md](internals.md): prompt, grammar, repair, evaluation method, and what
+  earlier experiments showed.
 
 WebLLM is an ordinary npm dependency: Dependabot opens a pull request for each release,
 and the tests check that the chatbot's models still exist in it.
