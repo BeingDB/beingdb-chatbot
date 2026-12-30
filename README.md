@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.5.0
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.6.0
     permissions:
       contents: read
       pages: write
@@ -103,11 +103,16 @@ a larger example.
   (`created_by`), holds only that kind of fact, and every fact in it has the same
   number of values.
 - **The `%!` line names each value**, and the `%` line below it says what the fact
-  means. Add both to every file: the language model reads them.
+  means. Add both to every file: the language model reads them, and visitors see the
+  names as headings, so `Artist` is better than `Thing`.
 - **Values:** names are lowercase with underscores (`kevin_atherton`, shown as
   "Kevin Atherton"), text goes in quotes (`"A long title"`), numbers are plain (`42`,
   `7.99`), and dates start with `@` (`@1975`, `@1975-06-21`).
-- **Use the same name for the same thing everywhere**, so facts connect.
+- **Use the same name for the same thing everywhere**, so facts connect. A question such
+  as "Who is Kevin Atherton?" lists everything recorded under that name.
+- **Name facts as a verb and a preposition where you can**, such as `funded_by` or
+  `educated_at`. Then "Who funded Peter Donebauer?" is looked up at once, without the
+  language model.
 
 The full syntax is in BeingDB's
 [query language guide](https://github.com/beingdb/beingdb/blob/main/docs/query-language.md).
@@ -130,7 +135,7 @@ All the settings are listed in [docs/settings.md](docs/settings.md).
 
 Normally the chatbot answers from your facts and nothing else. You can also let visitors
 ask the language model for background, such as what a term means. This needs chatbot
-`v0.5.0` or later in `publish.yml`. Add this to `chatbot.json`:
+`v0.6.0` or later in `publish.yml`. Add this to `chatbot.json`:
 
 ```json
 "supplementaryKnowledge": {
@@ -139,13 +144,16 @@ ask the language model for background, such as what a term means. This needs cha
 }
 ```
 
-Visitors then see **Include general AI knowledge** under the question box. It is on when
-they arrive, and they can turn it off. While it is on, each reply has
-two parts:
+Visitors have an **Assisted mode** switch under the question box. It is on when they
+arrive. While it is on, simple questions are looked up directly, a question that no query
+answers shows what is recorded about the name in it, and, with this setting, each reply
+has two parts:
 
 - **Dataset answer**: from your facts, or a line saying that no answer was found there.
 - **Additional AI knowledge**: a short note from the model's own memory, marked as not
   independently verified.
+
+With the switch off, visitors see only the results of the model's queries.
 
 Small models get things wrong, and nothing checks whether a note is true. Try questions
 about your subject before you publish with this, and see

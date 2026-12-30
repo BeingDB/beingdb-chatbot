@@ -52,11 +52,12 @@ export function usesQuestion(question, dsl) {
   return [...String(dsl).matchAll(/\d+/g)].some(([n]) => asked.some((t) => t.startsWith(n)));
 }
 
+export const related = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+
 // Constants with no word in the question: the model made them up (e.g. a gibberish question
 // answered with written_by(Book, jane_austen)). Dates and numbers are not checked.
 export function ungroundedConstants(question, dsl) {
   const asked = tokens(String(question ?? "")).filter((t) => t.length >= 3);
-  const related = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
   return queryConstants(dsl).filter((c) => {
     const words = tokens(c).filter((t) => t.length >= 3 && !/^\d+$/.test(t));
     return words.length > 0 && !words.some((w) => asked.some((a) => related(a, w)));

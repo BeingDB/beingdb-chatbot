@@ -36,9 +36,11 @@
         a local language model turns your question into a database query, and
         <a href="https://github.com/beingdb/beingdb" target="_blank" rel="noopener">BeingDB</a> answers it from the facts.
         The answers come from the facts, not from the model, and nothing you type leaves your computer.</p>
-      <p data-ai-only hidden>While <b>Include general AI knowledge</b> is on, the model also adds background of its own,
-        in a separate section below the dataset's answer. That part is not checked against anything and can be wrong.
-        Turn it off for answers from the facts alone.</p>
+      <p>While <b>Assisted mode</b> is on, simple questions about a name are looked up in the facts directly, and when
+        a query doesn't answer you, you see what the facts record about the name you mentioned.
+        Turn it off to see only the results of the model's queries.</p>
+      <p data-ai-only hidden>Assisted mode also adds background from the language model,
+        in a separate section below the dataset's answer. That part is not checked against anything and can be wrong.</p>
       <div id="dataset"></div>
     </section>
     <section>
@@ -52,7 +54,7 @@
     </section>
     <section>
       <label class="switch"><input type="checkbox" id="show-tech"> Show technical details on answers</label>
-      <p class="muted">The generated query, BeingDB's verdict, repairs, timings and raw response.</p>
+      <p class="muted">The generated query, BeingDB's verdict, repairs, timings and raw response, and everything recorded about a name.</p>
       <button id="clear" class="secondary">Clear conversation</button>
     </section>
     <section>
@@ -73,9 +75,9 @@
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z" fill="currentColor"/></svg>
     </button>
   </form>
-  <div class="ai-option" data-ai-only hidden>
-    <label class="switch"><input type="checkbox" id="use-ai" autocomplete="off" aria-describedby="use-ai-hint"> Include general AI knowledge</label>
-    <span id="use-ai-hint" class="muted">Supplement dataset answers with unverified knowledge from the language model.</span>
+  <div class="ai-option">
+    <label class="switch"><input type="checkbox" id="assisted" autocomplete="off" aria-describedby="assisted-hint"> Assisted mode</label>
+    <span id="assisted-hint" class="muted">Shows related facts when a query isn't enough<span data-ai-only hidden>, and adds unverified background from the language model</span>.</span>
   </div>
 
   <script type="module" src="src/app.js"></script>

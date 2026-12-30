@@ -15,7 +15,7 @@ const suite = JSON.parse(readFileSync(path.join(root, "eval", "knowledge", "ques
 const wanted = values.ids?.split(",");
 const items = suite.questions.filter((q) => !wanted || wanted.includes(q.id));
 
-// Runs in the page: the same steps, in the same order, as onAsk() in src/app.js with the option on.
+// Runs in the page: the same model calls, in the same order, as onAsk() in src/app.js with the option on.
 async function runOne({ item, profile }) {
   const { generator, db, schema, prompt, ask } = window.demo;
   const [{ checkRelevance, ungroundedConstants, usesQuestion }, { phraseAnswer }, { supplement, factsText, namedIn }, { loadConfig }] = await Promise.all(

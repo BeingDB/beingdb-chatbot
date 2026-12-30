@@ -16,9 +16,16 @@ const EMPTY = "Which works were created in 1901?";
 const UNSUPPORTED = "What is video art?";
 const BROKEN = "Which works are broken?";
 // The relevance check wrongly rejects this one, as MiniCPM5's does.
-const REJECTED = "What is a Portapak?";
+const REJECTED = "What is a camcorder?";
 // Rejected too, but the model still writes a search for it.
 const GREETING = "hello";
+const WHO = "Who is Kevin Atherton?";
+const WHO_REJECTED = "Kevin Atherton?";
+const WHICH = "Did Kevin Atherton know David Hall?";
+const FUNDED = "Who funded Peter Donebauer?";
+const LIVES = "Where does Kevin Atherton live now?";
+const FUNDED_WHEN = "When was Peter Donebauer funded?";
+const MEDIA = "what media format did mike stubbs use";
 const NOTE = "Portable video cameras reached artists in the late 1960s.";
 
 // Replaces vendor/web-llm/index.js; window.fake holds its calls and the next note.
@@ -28,6 +35,12 @@ const queries = ${JSON.stringify({
   [EMPTY]: "find Work\nwhere\n  year_created(Work, @1901)",
   [UNSUPPORTED]: "UNSUPPORTED: no predicate describes art forms",
   [REJECTED]: "UNSUPPORTED: no predicate describes equipment",
+  [WHO]: "UNSUPPORTED: no predicate describes people",
+  [WHICH]: "UNSUPPORTED: no predicate records who knew whom",
+  [FUNDED]: "find Funder, Person\nwhere\n  person(Person)\n  funded_by(Person, Funder)",
+  [FUNDED_WHEN]: "find Funder, Person\nwhere\n  person(Person)\n  funded_by(Person, Funder)",
+  [LIVES]: "UNSUPPORTED: no predicate records where people live",
+  [MEDIA]: "find Medium\nwhere\n  uses_medium(mike_stubbs, Medium)",
   [GREETING]: "find Work, Year\nwhere\n  year_created(Work, Year)\n  Year between @1968 and @1972",
   [BROKEN]: "find Work\nwhere\n  no_such_predicate(Work)",
 })};
@@ -39,8 +52,8 @@ const engine = {
   chat: { completions: { async create(request) {
     const kind = kindOf(request);
     fake.calls.push({ kind, messages: request.messages });
-    let text = { relevance: ${JSON.stringify([REJECTED, GREETING])}.includes(request.messages.at(-1).content) ? "NO" : "YES", answer: ${JSON.stringify(SENTENCE)}, note: fake.note }[kind];
-    if (kind === "query") text = queries[request.messages.find((m, i) => i > 0 && queries[m.content])?.content];
+    let text = { relevance: ${JSON.stringify([REJECTED, GREETING, WHO_REJECTED])}.includes(request.messages.at(-1).content) ? "NO" : "YES", answer: ${JSON.stringify(SENTENCE)}, note: fake.note }[kind];
+    if (kind === "query") text = queries[request.messages.findLast((m, i) => i > 0 && queries[m.content])?.content];
     if (kind === "note" && fake.hold) await new Promise((resolve) => (fake.release = resolve));
     if (kind === "note" && fake.fail) throw new Error("out of memory");
     return { choices: [{ message: { content: text }, finish_reason: "stop" }], usage: {} };
@@ -84,9 +97,9 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
   const kinds = (page) => page.evaluate(() => window.fake.calls.map((c) => c.kind));
   const section = (bubble, name) => bubble.locator("section", { has: bubble.page().getByRole("heading", { name }) });
 
-  test("without the setting there is no option, no sections and no extra model call", async () => {
+  test("without the setting there are no notes, no sections and no extra model call", async () => {
     const page = await open(chatbot);
-    assert.equal(await page.isVisible("#use-ai"), false);
+    assert.equal(await page.getByText("unverified background").isVisible(), false);
     const bubble = await ask(page, FOUND);
     assert.match(await bubble.innerText(), new RegExp(`^${SENTENCE}`));
     assert.equal(await bubble.locator("section").count(), 0);
@@ -99,23 +112,28 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     await page.close();
   });
 
-  test("the option is on at first, and off means the same replies and model calls", async () => {
+  test("assisted mode is on at first, and off means queries only", async () => {
     const [plain, page] = [await open(chatbot), await open(allowed)];
-    assert.equal(await page.getByLabel("Include general AI knowledge").isChecked(), true);
-    await page.uncheck("#use-ai");
-    assert.ok(await page.getByText("Supplement dataset answers with unverified knowledge from the language model.").isVisible());
+    assert.equal(await page.getByLabel("Assisted mode").isChecked(), true);
+    assert.ok(await page.getByText("unverified background").isVisible());
+    await page.uncheck("#assisted");
+    await plain.uncheck("#assisted");
     for (const q of [FOUND, EMPTY, UNSUPPORTED, BROKEN, REJECTED]) assert.equal(await (await ask(page, q)).innerText(), await (await ask(plain, q)).innerText());
     const calls = (p) => p.evaluate(() => JSON.stringify(window.fake.calls));
     assert.equal(await calls(page), await calls(plain));
+    assert.match(await (await ask(page, WHO)).innerText(), /^Sorry, I can't answer that from the facts I have/);
+    assert.match(await (await ask(page, WHO_REJECTED)).innerText(), /^That doesn't look like a question I can answer/);
+    assert.match(await (await ask(page, FUNDED)).innerText(), /^I found \d+ results:/);
+    assert.ok(!(await kinds(page)).includes("note"));
     await plain.close();
     await page.close();
   });
 
   test("on: a labelled note below an unchanged dataset answer", async () => {
     const page = await open(allowed);
-    await page.uncheck("#use-ai");
+    await page.uncheck("#assisted");
     await ask(page, FOUND);
-    await page.check("#use-ai");
+    await page.check("#assisted");
     const bubble = await ask(page, FOUND, { note: true });
     const dataset = section(bubble, "Dataset answer");
     const ai = section(bubble, "Additional AI knowledge");
@@ -132,7 +150,7 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     assert.match(prompt, /Explain video art terms\./);
     assert.match(prompt, new RegExp(SENTENCE));
 
-    await page.uncheck("#use-ai");
+    await page.uncheck("#assisted");
     assert.equal(await (await ask(page, FOUND)).locator("section").count(), 0);
     assert.match(await page.locator(".ai-note").first().innerText(), /Not independently verified/);
     assert.deepEqual(page.problems, []);
@@ -153,6 +171,48 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
       assert.match(await section(bubble, "Additional AI knowledge").innerText(), new RegExp(NOTE));
       assert.equal(await page.evaluate(() => window.fake.calls.at(-1).messages.at(-1).content), `Subject: ${chatbot.topic}\n<question>${q}</question>`);
     }
+    await page.close();
+  });
+
+  test("assisted: names and simple lookups are answered without a query from the model", async () => {
+    const page = await open(allowed);
+    const bubble = await ask(page, WHO, { note: true });
+    const dataset = section(bubble, "Dataset answer");
+    assert.match(await dataset.innerText(), /^Dataset answer\s+Here are the main facts the dataset records about Kevin Atherton:/);
+    assert.equal(await dataset.locator("details:visible").count(), 0);
+    const works = dataset.locator("li:visible", { hasText: "Work created by" });
+    assert.doesNotMatch(await works.innerText(), /Tape Tape/);
+    await works.getByRole("button", { name: "Show all 12" }).click();
+    assert.match(await works.innerText(), /Tape Tape/);
+    assert.match(await section(bubble, "Additional AI knowledge").innerText(), new RegExp(NOTE));
+    assert.match(await section(await ask(page, FUNDED, { note: true }), "Dataset answer").innerText(), /I found 6 funders:\s+Arts Council of Great Britain/);
+    assert.deepEqual(await kinds(page), ["note", "note"]);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+
+  test("assisted: a question no query answers shows only what was asked, and the rest in the technical details", async () => {
+    const page = await open(chatbot);
+    const reply = await ask(page, LIVES);
+    assert.match(await reply.innerText(), /^I don't see that recorded for Kevin Atherton\.$/);
+    assert.match(await (await ask(page, FUNDED_WHEN)).innerText(), /^The dataset records this about Peter Donebauer:\s+Funded by: Arts Council of Great Britain[^\n]*$/);
+    assert.match(await (await ask(page, MEDIA)).innerText(), /^I don't see that recorded for Mike Stubbs directly, but it is for work created by Mike Stubbs:\s+Contortions, uses medium: [^\n]*16mm Film$/);
+    await page.click("#menu-button");
+    await page.check("#show-tech");
+    assert.match(await reply.innerText(), /Everything recorded about Mike Stubbs[\s\S]*Work created by Mike Stubbs: /);
+    assert.deepEqual(await kinds(page), ["relevance", "query", "relevance", "query", "relevance", "query"]);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+
+  test("several names: the reader chooses, and BeingDB answers without the model", async () => {
+    const page = await open(chatbot);
+    const bubble = await ask(page, WHICH);
+    assert.match(await bubble.innerText(), /Which would you like to see\?/);
+    const before = (await kinds(page)).length;
+    await bubble.getByRole("button", { name: "David Hall", exact: true }).click();
+    await page.waitForFunction(() => /records about David Hall:/.test(document.querySelector(".msg:last-child .bubble").innerText));
+    assert.equal((await kinds(page)).length, before);
     await page.close();
   });
 

@@ -2,9 +2,11 @@ import { setupDatabase, setupModel, modelIsCached, CHAT_MODELS } from "./setup.j
 import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
-import { displayValue, words, header, isAggregate, phraseAnswer, answerBlocks } from "./answer.js";
+import { displayValue, words, header, isAggregate, ignoredByQuery, phraseAnswer, answerBlocks } from "./answer.js";
 import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
 import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
+import { describe, describeLinked, findNamed, missesNames } from "./about.js";
+import { directLookup } from "./direct.js";
 import { isGpuLost } from "./errors.js";
 import { CHATBOT_VERSION } from "./version.js";
 
@@ -26,8 +28,8 @@ $("question").placeholder = config.placeholder;
 $("logo").textContent = config.title[0].toUpperCase();
 
 // On at every visit: a shared computer must not keep the last visitor's choice.
+$("assisted").checked = true;
 const supplementary = supplementSettings(config);
-$("use-ai").checked = !!supplementary;
 document.querySelectorAll("[data-ai-only]").forEach((el) => (el.hidden = !supplementary));
 
 // The exact BeingDB rows, shown in the technical details.
@@ -199,10 +201,12 @@ function startNote(bubble, { question, facts, named }) {
 }
 
 function offTopicReply(gate) {
-  return `<p>That doesn't look like a question I can answer. I know about ${esc(config.topic)}: try, for example, “${esc(config.suggestions[0])}”</p>
-    <div class="tech"><h4>Relevance check <span class="muted">(${esc(modelInfo.modelId)})</span></h4>
-    <p class="muted">The model replied “${esc(gate.text)}” in ${gate.ms.toFixed(0)} ms, so no search was made.</p></div>`;
+  return `<p>That doesn't look like a question I can answer. I know about ${esc(config.topic)}: try, for example, “${esc(config.suggestions[0])}”</p>${relevanceDetails(gate)}`;
 }
+
+const relevanceDetails = (gate) =>
+  `<div class="tech"><h4>Relevance check <span class="muted">(${esc(modelInfo.modelId)})</span></h4>
+    <p class="muted">The model replied “${esc(gate.text)}” in ${gate.ms.toFixed(0)} ms, so no search was made.</p></div>`;
 
 // The search used names the question never mentions, so the model probably guessed.
 function unsureReply(run, names, withNote) {
@@ -213,6 +217,77 @@ function unsureReply(run, names, withNote) {
     : `I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?`;
   return `<p>${intro}</p>
     <details class="facts"><summary>Show what I found anyway</summary>${friendlyAnswer(res)}</details>${technicalDetails(run)}`;
+}
+
+// ---- what the dataset records about something a question names ----
+
+const GROUPS_SHOWN = 6;
+const VALUES_SHOWN = 5;
+
+function aboutList({ kinds, groups }) {
+  const item = (g) => {
+    const value = (v, i) => `<span${i >= VALUES_SHOWN ? " hidden data-extra" : ""}>${i ? ", " : ""}${esc(v)}</span>`;
+    const more = g.values.length > VALUES_SHOWN ? ` <button class="more" data-more>Show all ${g.values.length}</button>` : "";
+    return `<li><b>${esc(g.heading)}</b>: ${g.values.map(value).join("")}${more}${g.hasMore ? ` <span class="muted">(first ${g.values.length} of ${g.count})</span>` : ""}</li>`;
+  };
+  return (kinds.length ? `<p>Recorded as: ${esc(kinds.join(", "))}.</p>` : "") + (groups.length ? `<ul>${groups.map(item).join("")}</ul>` : "");
+}
+
+// The reply for a question that got no answer but names something in the facts, or null.
+async function aboutReply(question, { everything = false } = {}) {
+  const found = await findNamed(db, question);
+  if (!found.length) return null;
+  log(`Named in the question: ${found.map((f) => f.literal).join(", ")}`);
+  if (found.length > 1) {
+    const chips = found.map((f) => `<button class="chip" data-about="${esc(f.literal)}">${esc(f.name)}</button>`).join("");
+    return { html: `<p>The dataset has facts about these. Which would you like to see?</p><div class="suggestions">${chips}</div>`, named: [] };
+  }
+  const about = await describe(db, found[0], question);
+  if (!about) return null;
+  return { html: everything ? aboutHtml(about) : await askedHtml(about, found[0], question), named: about.named };
+}
+
+const everythingDetails = (about) => `<div class="tech"><h4>Everything recorded about ${esc(about.name)}</h4>${aboutList(about)}</div>`;
+
+function aboutHtml(about) {
+  const more = about.groups.length > GROUPS_SHOWN;
+  return `<p>Here ${more ? "are the main facts" : "is what"} the dataset records about ${esc(about.name)}:</p>${aboutList({ ...about, groups: about.groups.slice(0, GROUPS_SHOWN) })}${more ? everythingDetails(about) : ""}`;
+}
+
+// Only what was asked; the rest is in the technical details.
+async function askedHtml(about, choice, question) {
+  const all = everythingDetails(about);
+  const groups = about.groups.filter((g) => g.relevant);
+  if (groups.length) return `<p>The dataset records this about ${esc(about.name)}:</p>${aboutList({ kinds: [], groups })}${all}`;
+  const linked = await describeLinked(db, choice, question);
+  if (!linked) return `<p>I don't see that recorded for ${esc(about.name)}.</p>${all}`;
+  const rows = linked.items.flatMap((item) => item.groups.map((g) => ({ ...g, heading: `${item.name}, ${g.heading.toLowerCase()}` })));
+  return `<p>I don't see that recorded for ${esc(about.name)} directly, but it is for ${esc(linked.link)}:</p>${aboutList({ kinds: [], groups: rows })}${all}`;
+}
+
+const directDetails = (dsl, response) =>
+  `<div class="tech"><h4>Found without the language model</h4>${dsl ? `<pre>${esc(dsl)}</pre><details><summary>BeingDB rows</summary>${resultsTable(response)}</details>` : ""}</div>`;
+
+// A question simple enough to look up without the model: { html, facts, named }, or null.
+async function directReply(question) {
+  const direct = await directLookup(db, question);
+  if (direct?.about) {
+    const about = await aboutReply(question, { everything: true });
+    return about && { html: about.html + directDetails(), facts: "", named: about.named };
+  }
+  if (!direct) return null;
+  const { status, response } = await db.query(direct.dsl);
+  if (status !== "ok" || !response.results.length) return null;
+  log("Looked up without the language model");
+  return { html: friendlyAnswer(response) + directDetails(direct.dsl, response), facts: factsText(response), named: namedIn(response) };
+}
+
+// A name chosen from several: BeingDB answers it directly.
+async function onAbout(choice) {
+  if (busy || !db) return;
+  addMessage("user", choice.name);
+  const about = await describe(db, choice);
+  addMessage("bot", about ? aboutHtml(about) : NOT_COVERED);
 }
 
 // ---- chat UI ----
@@ -457,7 +532,8 @@ async function onAsk(question) {
   question = question.trim();
   if (!question || !ready || busy) return;
   busy = true;
-  const withNote = !!supplementary && $("use-ai").checked;
+  const assisted = $("assisted").checked;
+  const withNote = assisted && !!supplementary;
   setReady(true);
   $("question").value = "";
   autoGrow();
@@ -477,12 +553,14 @@ async function onAsk(question) {
   };
   try {
     await stopNote();
+    const direct = assisted && (await directReply(question));
+    if (direct) return show(direct.html, direct.facts, direct.named);
     const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
     // With a note to come, a background question must not be turned away.
     if (!gate.relevant && !withNote) {
-      clearInterval(timer);
-      bubble.innerHTML = offTopicReply(gate);
+      const about = assisted && (await aboutReply(question));
+      show(about ? about.html + relevanceDetails(gate) : offTopicReply(gate));
       return;
     }
     stage = "Looking through the facts";
@@ -493,18 +571,21 @@ async function onAsk(question) {
       },
     });
     // A greeting can still become a search; its results would be nonsense as an answer.
-    if (!gate.relevant && run.outcome === "ok" && !usesQuestion(question, run.attempts.at(-1).reply.dsl)) {
-      log("The search uses nothing from the question, so its results are not shown");
-      show(NOT_COVERED + technicalDetails(run));
-      return;
-    }
+    const unrelated = !gate.relevant && run.outcome === "ok" && !usesQuestion(question, run.attempts.at(-1).reply.dsl);
+    if (unrelated) log("The search uses nothing from the question, so its results are not shown");
     const ungrounded = run.outcome === "ok" ? ungroundedConstants(question, run.attempts.at(-1).reply.dsl) : [];
-    if (ungrounded.length) {
-      log(`Search uses ${ungrounded.join(", ")}, which the question does not mention`);
-      show(unsureReply(run, ungrounded, withNote));
-      return;
-    }
+    if (ungrounded.length) log(`Search uses ${ungrounded.join(", ")}, which the question does not mention`);
     const response = run.outcome === "ok" ? run.attempts.at(-1).db.response : undefined;
+    const dsl = run.attempts.at(-1).reply.dsl;
+    const ignored = assisted && response?.results.length ? ignoredByQuery(question, dsl, [config.title]) : [];
+    const missed = ignored.length > 0 && missesNames(await findNamed(db, question), ignored, dsl);
+    if (missed) log(`The search does not use ${ignored.join(", ")} from the question, so its results are not shown`);
+    if (assisted && (unrelated || ungrounded.length || missed || !response?.results.length)) {
+      const about = await aboutReply(question);
+      if (about) return show(about.html + technicalDetails(run), "", about.named);
+    }
+    if (unrelated) return show(NOT_COVERED + technicalDetails(run));
+    if (ungrounded.length) return show(unsureReply(run, ungrounded, withNote));
     let phrased;
     if (response?.results.length) {
       stage = "Writing the answer";
@@ -574,6 +655,7 @@ $("question").addEventListener("keydown", (e) => {
 });
 $("chat").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
+  if (chip?.dataset.about && !chip.disabled) return onAbout({ literal: chip.dataset.about, name: chip.textContent });
   if (chip && !chip.disabled) return onAsk(chip.dataset.question);
   if (e.target.closest("[data-load]")) return loadModel(e.target.closest(".bubble"), !!$("chat").querySelector(".suggestions"));
   if (e.target.closest("[data-reload]")) return location.reload();

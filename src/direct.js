@@ -1,0 +1,48 @@
+// Questions simple enough to answer without the model: one known name and one relation, nothing else.
+// Any word this doesn't recognise leaves the question to the model.
+import { tokens, words } from "./answer.js";
+import { findNamed } from "./about.js";
+
+const ARTICLES = new Set(["the", "a", "an"]);
+const ABOUT = /^(@|(who|what) (is|are|was|were) @|(please )?tell me (more )?about @|what (do|can) you (know|tell me) about @)$/;
+
+// "funded" also matches "fund", and "created" matches "create".
+const forms = (verb) => (verb.endsWith("ed") ? `(${verb}|${verb.slice(0, -1)}|${verb.slice(0, -2)})` : verb);
+const plurals = (noun) => `(${noun}|${noun}s|${noun}es${noun.endsWith("y") ? `|${noun.slice(0, -1)}ies` : ""})`;
+
+// The questions a verb_preposition predicate answers; @ is the known name, at `position` of the fact.
+function patterns(predicate, position, role) {
+  const [verb, prep, ...rest] = predicate.split("_");
+  if (rest.length || !["by", "at", "in", "with", "for"].includes(prep)) return [];
+  const f = forms(verb);
+  if (position === 0) {
+    if (prep === "by") return [`(who|what) ${verb} @`, `who (is|was|were) @ ${verb} by`];
+    if (prep === "at" || prep === "in") return [`where (is|was|were|did|has|have) @ ${f}( ${prep})?`];
+    return [`who (did|does|has|have) @ ${f} ${prep}`];
+  }
+  // A role such as WorkOrArtist mixes kinds, so "who" or "which works" would be only partly right.
+  const mixed = /[a-z]Or[A-Z]/.test(role ?? "");
+  const asked = mixed ? "what" : role ? `(who|what|(which|what) ${plurals(words(role))})` : "(who|what)";
+  return [`${asked} ((is|are|was|were|has been|have been) )?${verb} ${prep} @`, ...(prep === "by" ? [`${asked} (did|has|have) @ ${f}`] : [])];
+}
+
+/** { about: true } for "Who is X?", { dsl } for a one-relation lookup, or null to ask the model. */
+export async function directLookup(db, question) {
+  const found = await findNamed(db, question);
+  if (!found.length || found.some((f) => f.start !== found[0].start)) return null;
+  const { literal, start, end } = found[0];
+  const rest = (s) => tokens(s).filter((t) => !ARTICLES.has(t));
+  const asked = [...rest(question.slice(0, start)), "@", ...rest(question.slice(end))].join(" ");
+  if (ABOUT.test(asked)) return { about: true };
+  if (found.length > 1) return null;
+  const { status, response } = await db.about(literal, 1);
+  if (status !== "ok") return null;
+  const pairs = response.predicates.filter((g) => g.facts[0].length === 2);
+  const matches = pairs.filter((g) => patterns(g.predicate, g.position, g.roles?.[1 - g.position]).some((p) => new RegExp(`^${p}$`).test(asked)));
+  if (matches.length !== 1) return null;
+  const [{ predicate, position, roles }] = matches;
+  // "Collaborated with" works both ways round, so one direction would be half the answer.
+  if (predicate.endsWith("_with") && pairs.some((g) => g.predicate === predicate && g.position !== position)) return null;
+  const other = roles?.[1 - position] ?? "Answer";
+  return { dsl: `find distinct ${other}\nwhere\n  ${predicate}(${position === 0 ? `${literal}, ${other}` : `${other}, ${literal}`})` };
+}

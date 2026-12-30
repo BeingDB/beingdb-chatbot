@@ -54,7 +54,7 @@ answers. Without it, the chatbot answers only from the facts.
 
 | Field | |
 |---|---|
-| `enabled` | `true` adds the notes, and a switch for visitors to turn them off. The switch is on at every visit. `false` removes both |
+| `enabled` | `true` adds the notes while the visitor's **Assisted mode** switch is on, as it is at every visit. `false` removes the notes, but not the switch, which also controls [lookups without the model](internals.md#assisted-mode) |
 | `promptGuidance` | Optional: what to explain and what to avoid, in at most 800 characters |
 
 The guidance is used only for the notes. It never affects how questions become queries,

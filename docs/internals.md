@@ -17,6 +17,8 @@ index.html / eval/eval.html
   src/pipeline.js   ask(): generate -> BeingDB diagnose/query -> bounded repair
   src/guard.js      chatbot only: is the question on topic, and does the query name only what it asks
   src/answer.js     chatbot only: rows -> model-written sentence -> check (not used by the benchmark)
+  src/about.js      chatbot only: no answer, but a known name -> what the facts record about it
+  src/direct.js     chatbot only: a simple question about one known name -> a query, without the model
   src/supplement.js chatbot only, optional: a separate note from the model's own knowledge
   eval/src/score.js compare BeingDB results of generated vs reference queries (evaluation only)
 ```
@@ -215,12 +217,56 @@ The three policies are one option, `--repair-policy model|db-guided|proven-only`
 (`ask({ repairPolicy })`); `--db-guided-repair` remains an alias of
 `db-guided`, and conflicting options are rejected.
 
+## Assisted mode
+
+The **Assisted mode** switch is on at every visit. It adds three things: direct lookups,
+what the facts record about a name, and, if `chatbot.json` allows them, AI notes. With it
+off, visitors see only the results of the model's queries.
+
+### Direct lookups
+
+Small models get even "Who funded Peter Donebauer?" wrong at times. `src/direct.js`
+answers such questions before any model call:
+
+1. The question must name exactly one known thing.
+2. The rest must match, word for word, a question pattern for a two-value predicate named
+   as a verb and a preposition (`funded_by`, `educated_at`). The pattern also settles the
+   direction: "Who funded X?" and "Who did X fund?" are different queries.
+3. Exactly one predicate must match. It becomes an ordinary query, which BeingDB runs.
+
+Anything else, even one extra word, goes to the model. "Who is X?" and "Tell me about X"
+skip the model too, and show what is recorded, as below. `test/direct.test.mjs` runs all
+66 benchmark questions through this: 10 are answered, each with the reference answer.
+
+### What the facts record about a name
+
+"Who is Kevin Atherton?" can't be written as one query. For questions like it, and when a
+question gets no answer (no query, no rows, a failed query, or a search that ignores the
+name in the question or is not about it),
+`src/about.js` looks for a name in it:
+
+1. BeingDB's `resolve()` finds the names the question mentions, allowing for small
+   misspellings. A single word counts only if it has a capital or is the whole question,
+   because words like "video" are values too.
+2. One match: `about()` lists its facts. Several: the visitor chooses.
+3. "Who is X?" shows everything. Any other question shows only the facts that share a word
+   with it. If there are none, the chatbot looks at the things X made (`created_by`,
+   `founded_by`): "What media did Mike Stubbs use?" finds the medium of one of his works,
+   and the reply says it is the work's. If that fails too, the reply is one line. The full
+   list is in the technical details, which visitors turn on in the ☰ menu.
+4. Headings read as part of a sentence: `funded_by(Recipient, Funder)` gives "Funded by"
+   for the recipient, and `created_by(Work, Artist)` gives "Work created by Kevin
+   Atherton" for the artist. Without declared roles, whole facts are shown.
+
+No language model is involved, so nothing here can be invented, and it takes a few
+milliseconds. The benchmark uses neither this nor direct lookups: it measures the model's
+queries.
+
 ## Optional AI background notes
 
-`src/supplement.js`, used only when `chatbot.json` allows it and the visitor has not turned
-it off.
-Otherwise the chatbot makes the same model calls with the same prompts as before, which
-`test/page.test.mjs` checks.
+`src/supplement.js`, used only when `chatbot.json` allows it and assisted mode is on.
+With it off, the chatbot makes the same model calls with the same prompts as a chatbot
+without the setting, which `test/page.test.mjs` checks.
 
 ```
 question -> relevance check -> query -> answer, shown
