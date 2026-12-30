@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.3.0
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.4.0
     permissions:
       contents: read
       pages: write
@@ -132,8 +132,8 @@ The model runs on the visitor's graphics processor (WebGPU), so the chatbot need
 recent **Chrome or Edge on a laptop or desktop**. The first visit downloads the model
 (about 2 GB), and the browser keeps it. Where it can't run, the page says so.
 
-The ☰ menu has other models, and shows the versions of the chatbot, BeingDB and the
-facts; quote them when reporting a problem.
+The ☰ menu has a second model that needs less memory, and shows the versions of the
+chatbot, BeingDB and the facts; quote them when reporting a problem.
 
 ## What runs where
 

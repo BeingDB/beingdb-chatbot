@@ -3,6 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { prebuiltAppConfig } from "@mlc-ai/web-llm";
+import { modelSpecificRequest, withoutThinking } from "../src/generator.js";
+
+test("thinking is turned off, and left out of replies", () => {
+  assert.deepEqual(modelSpecificRequest("MiniCPM5-2B-q4f16_1-MLC"), { extra_body: { enable_thinking: false } });
+  assert.deepEqual(modelSpecificRequest("Llama-3.2-3B-Instruct-q4f16_1-MLC"), {});
+  assert.equal(withoutThinking("<think>\n\n</think>\n\nfind Work\nwhere"), "find Work\nwhere");
+  assert.equal(withoutThinking("find Work\nwhere"), "find Work\nwhere");
+});
 
 test("the default model is in WebLLM's prebuilt model list", () => {
   const source = readFileSync(new URL("../src/generator.js", import.meta.url), "utf8");

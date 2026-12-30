@@ -13,9 +13,12 @@ export const prebuiltModels = () => webllm.prebuiltAppConfig.model_list;
 
 // Request fields added for particular model families; reported in benchmark configs.
 export function modelSpecificRequest(modelId) {
-  // Qwen3-family models think by default; the task wants the query only.
-  return modelId.startsWith("Qwen3") ? { extra_body: { enable_thinking: false } } : {};
+  // These families think by default; the task wants the reply only.
+  return /^(Qwen3|MiniCPM5)/.test(modelId) ? { extra_body: { enable_thinking: false } } : {};
 }
+
+// With thinking off, WebLLM still starts the reply with an empty <think></think> block.
+export const withoutThinking = (text) => text?.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "");
 
 export class WebLLMGenerator {
   constructor(modelId = DEFAULT_MODEL, options = {}) {
@@ -82,7 +85,7 @@ export class WebLLMGenerator {
       else if (!this.dropGrammarMatcher()) await this.engine.reload(this.modelId);
       r = await create();
     }
-    return { text: r.choices[0].message.content, finish: r.choices[0].finish_reason, ms: performance.now() - t, usage: r.usage, request };
+    return { text: withoutThinking(r.choices[0].message.content), finish: r.choices[0].finish_reason, ms: performance.now() - t, usage: r.usage, request };
   }
 
   dropGrammarMatcher() {

@@ -136,6 +136,30 @@ beingdb-wasm 0.6.0, REWIND 1.0.0 (`sha256:7b07a581…`), prompt run15:
 Measure your own before comparing: scores can differ between machines, browsers and
 WebLLM versions.
 
+### Other models
+
+The same machine and condition, one run each, 30 December 2026. Llama gave the same
+score again.
+
+| Model | Overall | Answerable | Unsupported recognised | Median time | WebLLM's memory estimate |
+|---|---|---|---|---|---|
+| MiniCPM5 2B | 46/66 | 38/55 | 8/11 | 5.1 s | 1.6 GB |
+| Llama 3.1 8B | 46/66 | 40/55 | 6/11 | 11.7 s | 5.0 GB |
+| Gemma 4 E2B | 43/66 | 38/55 | 5/11 | 11.5 s | 3.4 GB |
+| Llama 3.2 3B | 41/66 | 33/55 | 8/11 | 5.5 s | 2.3 GB |
+| Qwen2.5 Coder 3B | 38/66 | 35/55 | 3/11 | 5.9 s | 2.5 GB |
+| Phi-4 Mini | 16/66 | 7/55 | 9/11 | 5.9 s | 3.4 GB |
+| Ministral 3 3B Instruct | 5/66 | 5/55 | 0/11 | 6.6 s | 2.9 GB |
+
+The chatbot's menu offers only Llama 3.2 3B, the default, and MiniCPM5. The larger models
+are slower without a better score.
+
+MiniCPM5 runs with thinking turned off, as in the chatbot; with it on, it scored 43/66.
+It did better than Llama on hard questions (5/6 against 3/6) and worse on easy ones
+(15/18 against 17/18), and refused 5 questions it could have answered, where Llama refused
+none. Ministral's queries had little to do with the questions, which
+may be a fault in its WebLLM build.
+
 ### Example facts
 
 Until prompt run15, the model was also shown one example fact for each main predicate.
