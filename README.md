@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.6.0
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.6.1
     permissions:
       contents: read
       pages: write

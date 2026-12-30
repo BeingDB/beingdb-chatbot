@@ -20,12 +20,17 @@ export async function findNamed(db, question) {
   const capital = response.mentions.filter((m) => /[\p{Lu}]/u.test(m.text) && (m.start > 0 || tokens(m.text).length > 1 || isWhole(m)));
   const mentions = capital.length ? capital : response.mentions.filter((m) => tokens(m.text).length > 1 || isWhole(m));
   const found = new Map();
-  for (const { start, end, candidates } of mentions)
-    for (const c of candidates) {
+  // BeingDB's offsets count UTF-8 bytes.
+  const bytes = new TextEncoder().encode(text);
+  const position = (offset) => new TextDecoder().decode(bytes.subarray(0, offset)).length;
+  for (const m of mentions) {
+    const [start, end] = [position(m.start), position(m.end)];
+    for (const c of m.candidates) {
       const name = c.label ?? displayValue(c.value);
       const key = name.toLowerCase();
       if (!found.has(key) || found.get(key).facts < c.facts) found.set(key, { literal: c.literal, name, start, end, facts: c.facts });
     }
+  }
   return [...found.values()].slice(0, MAX_CHOICES).map(({ facts, ...f }) => f);
 }
 

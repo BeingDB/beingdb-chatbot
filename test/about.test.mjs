@@ -19,6 +19,12 @@ test("common words and unknown names are not taken for names", async () => {
   for (const q of ["What is video art?", "Tell me a joke", "hello", "Who is Marla Venderhoek?", "What is the capital of France?", ""]) assert.deepEqual(await names(q), [], q);
 });
 
+test("a name's position is right after accented letters", async () => {
+  const question = "Où habite Kevin Atherton?";
+  const [{ start, end }] = await findNamed(db, question);
+  assert.equal(question.slice(start, end), "Kevin Atherton");
+});
+
 test("several matches are all offered", async () => {
   assert.deepEqual(await names("Did Kevin Atherton know David Hall?"), ["Kevin Atherton", "David Hall"]);
   const hall = await names("Tell me about Hall");
