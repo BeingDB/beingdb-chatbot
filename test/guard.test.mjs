@@ -1,7 +1,7 @@
 // The grounding check must pass every benchmark question's reference query, and catch made-up names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { queryConstants, ungroundedConstants, relevanceMessages } from "../src/guard.js";
+import { queryConstants, ungroundedConstants, relevanceMessages, usesQuestion } from "../src/guard.js";
 import { loadSuite } from "../eval/scripts/lib/suite.mjs";
 
 test("reference queries only use names their questions mention", () => {
@@ -24,6 +24,15 @@ test("strings in contains are checked, variables and _ are not", () => {
   assert.deepEqual(queryConstants(dsl), ["video"]);
   assert.deepEqual(ungroundedConstants("Which exhibitions were about videos?", dsl), []);
   assert.deepEqual(ungroundedConstants("Which exhibitions were about painting?", dsl), ["video"]);
+});
+
+test("a search has to share a name, word or number with the question", () => {
+  assert.equal(usesQuestion("Where was Elsa Stansfield educated?", "find P\nwhere\n  educated_at(elsa_stansfield, P)"), true);
+  assert.equal(usesQuestion("What was made in 1979?", "find W\nwhere\n  year_created(W, @1979)"), true);
+  assert.equal(usesQuestion("What was made in the 1970s?", "find W\nwhere\n  year_created(W, Y)\n  Y between @1970 and @1979"), true);
+  assert.equal(usesQuestion("hello", "find W, Y\nwhere\n  year_created(W, Y)\n  Y between @1968 and @1972"), false);
+  assert.equal(usesQuestion("asdf qwer", "find W\nwhere\n  created_by(W, david_hall)"), false);
+  assert.equal(usesQuestion("hello", "find W, A\nwhere\n  created_by(W, A)"), false);
 });
 
 test("the relevance prompt mixes the dataset's questions with off-topic ones and ends with the user's message", () => {

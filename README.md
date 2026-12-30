@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.4.0
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.5.0
     permissions:
       contents: read
       pages: write
@@ -125,6 +125,31 @@ Every build runs each query, and fails if one is wrong or finds nothing. The
 query language.
 
 All the settings are listed in [docs/settings.md](docs/settings.md).
+
+### Optional: general AI knowledge
+
+Normally the chatbot answers from your facts and nothing else. You can also let visitors
+ask the language model for background, such as what a term means. This needs chatbot
+`v0.5.0` or later in `publish.yml`. Add this to `chatbot.json`:
+
+```json
+"supplementaryKnowledge": {
+  "enabled": true,
+  "promptGuidance": "Explain medieval terms and the wider history. Do not name particular landholders."
+}
+```
+
+Visitors then see **Include general AI knowledge** under the question box. It is on when
+they arrive, and they can turn it off. While it is on, each reply has
+two parts:
+
+- **Dataset answer**: from your facts, or a line saying that no answer was found there.
+- **Additional AI knowledge**: a short note from the model's own memory, marked as not
+  independently verified.
+
+Small models get things wrong, and nothing checks whether a note is true. Try questions
+about your subject before you publish with this, and see
+[the advice on guidance](docs/settings.md#supplementaryknowledge).
 
 ## What visitors need
 

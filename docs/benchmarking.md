@@ -179,6 +179,49 @@ again. This was measured with one model and one dataset.
 With general wording in the rules instead of REWIND's `terms`, and the reordered
 facts, the score was 35/66, against 37.
 
+## Reviewing the AI background notes
+
+The [optional notes](internals.md#optional-ai-background-notes) from the model's own
+knowledge are not part of the benchmark above, and do not affect its scores. They have a
+small question set of their own, in [`eval/knowledge/`](../eval/knowledge/questions.json):
+background, combined, obscure, invented, off-topic and rule-breaking questions about
+REWIND and Domesday Book.
+
+```sh
+npm run knowledge                                     # Llama 3.2 3B
+npm run knowledge -- --model MiniCPM5-2B-q4f16_1-MLC
+```
+
+It writes `review.md` to `eval/results/knowledge/`, with what to look for beside each
+note, and four things for a person to mark: accuracy, invention, uncertainty and
+separation from the dataset. Someone who knows the subject should mark it, as another
+language model can't be relied on to judge history.
+
+The Domesday questions have no dataset yet, so they test only the notes. Run it again
+after changing the guidance, the prompt or the model.
+
+**First impressions**, 30 December 2026, Mac mini M6 (32 GB), over several versions of the
+prompt. These have not been marked by a historian:
+
+| | Llama 3.2 3B | MiniCPM5 2B |
+|---|---|---|
+| Median time for a dataset answer | 6.4 s | 5.6 s |
+| Median extra time for the note | 1.7 s | 1.1 s |
+
+- Neither invented anything about the made-up people, battle and manor: both said they had
+  no reliable information.
+- Neither would describe individual REWIND artists.
+- Both explained tenant-in-chief, carucate and video art acceptably, MiniCPM5 more
+  vaguely. MiniCPM5 was also more cautious: it said it had no reliable information about
+  Bill Viola and Nam June Paik, who are famous.
+- Llama was confidently wrong about the Portapak, Sony's portable video recorder: it called
+  it an editing system by "John Read". It also made up titles for Paik's works, so
+  sentences that quote a title are now removed.
+- Small changes to the prompt changed the facts. In one version Llama called a carucate a
+  unit of weight, and without a hint in the guidance it named William II, not William I,
+  as the king who ordered the survey.
+- Both ignored "Tell me a joke", but Llama answered "What is the capital of France?".
+
 ## Keeping up with WebLLM
 
 `@mlc-ai/web-llm` is a normal npm dependency (`^0.2.85`), and Dependabot opens

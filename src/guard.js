@@ -45,6 +45,13 @@ export function queryConstants(dsl) {
   return [...new Set(constants)];
 }
 
+// Whether the search uses at least one name, word or number from the question.
+export function usesQuestion(question, dsl) {
+  if (queryConstants(dsl).length > ungroundedConstants(question, dsl).length) return true;
+  const asked = tokens(String(question ?? ""));
+  return [...String(dsl).matchAll(/\d+/g)].some(([n]) => asked.some((t) => t.startsWith(n)));
+}
+
 // Constants with no word in the question: the model made them up (e.g. a gibberish question
 // answered with written_by(Book, jane_austen)). Dates and numbers are not checked.
 export function ungroundedConstants(question, dsl) {

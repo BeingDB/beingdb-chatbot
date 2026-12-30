@@ -36,6 +36,9 @@
         a local language model turns your question into a database query, and
         <a href="https://github.com/beingdb/beingdb" target="_blank" rel="noopener">BeingDB</a> answers it from the facts.
         The answers come from the facts, not from the model, and nothing you type leaves your computer.</p>
+      <p data-ai-only hidden>While <b>Include general AI knowledge</b> is on, the model also adds background of its own,
+        in a separate section below the dataset's answer. That part is not checked against anything and can be wrong.
+        Turn it off for answers from the facts alone.</p>
       <div id="dataset"></div>
     </section>
     <section>
@@ -70,6 +73,10 @@
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z" fill="currentColor"/></svg>
     </button>
   </form>
+  <div class="ai-option" data-ai-only hidden>
+    <label class="switch"><input type="checkbox" id="use-ai" autocomplete="off" aria-describedby="use-ai-hint"> Include general AI knowledge</label>
+    <span id="use-ai-hint" class="muted">Supplement dataset answers with unverified knowledge from the language model.</span>
+  </div>
 
   <script type="module" src="src/app.js"></script>
 </body>

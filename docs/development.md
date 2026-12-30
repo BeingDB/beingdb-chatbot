@@ -47,6 +47,10 @@ test/                tests
 browser and compares the answers with reference answers. Run it before and after a
 change, on the same machine.
 
+`npm run knowledge` asks 25 questions with the optional AI notes on, and writes a sheet
+for a person to mark: see
+[reviewing the AI notes](benchmarking.md#reviewing-the-ai-background-notes).
+
 - [benchmarking.md](benchmarking.md): running and comparing benchmarks.
 - [internals.md](internals.md): prompt, grammar, repair, evaluation method, and what
   earlier experiments showed.

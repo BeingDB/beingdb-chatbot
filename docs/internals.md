@@ -17,6 +17,7 @@ index.html / eval/eval.html
   src/pipeline.js   ask(): generate -> BeingDB diagnose/query -> bounded repair
   src/guard.js      chatbot only: is the question on topic, and does the query name only what it asks
   src/answer.js     chatbot only: rows -> model-written sentence -> check (not used by the benchmark)
+  src/supplement.js chatbot only, optional: a separate note from the model's own knowledge
   eval/src/score.js compare BeingDB results of generated vs reference queries (evaluation only)
 ```
 
@@ -213,6 +214,40 @@ recorded replies to check this, and pins Run 10 by replaying its replies.
 The three policies are one option, `--repair-policy model|db-guided|proven-only`
 (`ask({ repairPolicy })`); `--db-guided-repair` remains an alias of
 `db-guided`, and conflicting options are rejected.
+
+## Optional AI background notes
+
+`src/supplement.js`, used only when `chatbot.json` allows it and the visitor has not turned
+it off.
+Otherwise the chatbot makes the same model calls with the same prompts as before, which
+`test/page.test.mjs` checks.
+
+```
+question -> relevance check -> query -> answer, shown
+                                          |
+     one more model call -> check -> note, shown below
+```
+
+- **A separate call, not part of writing the answer.** The written answer is accepted only
+  if it adds no name or number to BeingDB's rows, and a reply mixing in general knowledge
+  could not pass that check. It would also delay the answer.
+- **The next question does not wait for the note to finish.** Asking one, or **Stop**,
+  interrupts it (WebLLM's `interruptGenerate`). WebLLM can't stop while it is still
+  reading the prompt, so this can take about a second.
+- **The prompt** has the topic, the publisher's guidance, the rules, six worked examples
+  about chess, the question and the dataset's answer. The query prompt is not included.
+  Each piece of outside text is limited in length and put in tags it cannot close.
+- **The check** removes sentences that quote a title, or that mention names or figures in
+  the dataset's answer that the
+  question didn't mention, and withholds a note that gives a link, citation, folio or page
+  number, or speaks for the dataset. It cannot tell whether a note is true.
+- **The relevance check no longer refuses.** With the option on, "What is video art?" is a
+  fair question, and the check also sometimes rejects questions the facts do answer. So
+  every question goes to the dataset, and if no answer is found, the reply says only
+  that. If the check doubted the question, results are shown only when the search uses a
+  name, word or number from it: otherwise "hello" can become a search for old works.
+- **Every outcome is named**: no matching facts, a question the facts can't answer, and a
+  query that failed each have their own wording above the note.
 
 ## Evaluation method
 

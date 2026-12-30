@@ -88,6 +88,11 @@ export class WebLLMGenerator {
     return { text: withoutThinking(r.choices[0].message.content), finish: r.choices[0].finish_reason, ms: performance.now() - t, usage: r.usage, request };
   }
 
+  // Ends the reply being written; its complete() then returns what there is so far.
+  interrupt() {
+    this.engine?.interruptGenerate();
+  }
+
   dropGrammarMatcher() {
     const pipeline = this.engine?.loadedModelIdToPipeline?.get(this.modelId);
     if (!pipeline || !("grammarMatcher" in pipeline)) return false;

@@ -3,7 +3,8 @@ import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
 import { displayValue, words, header, isAggregate, phraseAnswer, answerBlocks } from "./answer.js";
-import { checkRelevance, ungroundedConstants } from "./guard.js";
+import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
+import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
 import { isGpuLost } from "./errors.js";
 import { CHATBOT_VERSION } from "./version.js";
 
@@ -23,6 +24,11 @@ $("title").textContent = config.title;
 $("tagline").textContent = config.tagline;
 $("question").placeholder = config.placeholder;
 $("logo").textContent = config.title[0].toUpperCase();
+
+// On at every visit: a shared computer must not keep the last visitor's choice.
+const supplementary = supplementSettings(config);
+$("use-ai").checked = !!supplementary;
+document.querySelectorAll("[data-ai-only]").forEach((el) => (el.hidden = !supplementary));
 
 // The exact BeingDB rows, shown in the technical details.
 export function resultsTable(res) {
@@ -106,22 +112,90 @@ function technicalDetails(run, phrased) {
   </div>`;
 }
 
-function renderRun(run, phrased) {
+const paragraphs = (text) =>
+  answerBlocks(text)
+    .map((b) => (b.type === "ul" ? `<ul>${b.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p>${esc(b.text)}</p>`))
+    .join("");
+
+// With a background note below it, the answer must say exactly what the dataset did or did not settle.
+const NO_MATCH = `<p>No matching information was found in the dataset. That only means it isn't recorded there, not that it isn't true.</p>`;
+const NOT_COMPLETED = `<p>The dataset query could not be completed, so I can't tell whether the dataset has an answer. Could you try rephrasing the question?</p>`;
+// The model's judgement, which can be wrong, so this doesn't say that the dataset has no answer.
+const NOT_COVERED = `<p>I couldn't find an answer to this in the dataset.</p>`;
+
+function renderRun(run, phrased, withNote) {
   const last = run.attempts.at(-1);
   const res = last.db?.response;
   const text =
     run.outcome === "ok"
       ? phrased?.ok
-        ? `${answerBlocks(phrased.text)
-            .map((b) => (b.type === "ul" ? `<ul>${b.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p>${esc(b.text)}</p>`))
-            .join("")}<details class="facts"><summary>Show the facts (${res.results.length}${
+        ? `${paragraphs(phrased.text)}<details class="facts"><summary>Show the facts (${res.results.length}${
             res.hasMore || res.truncated ? "+" : ""
           })</summary>${friendlyAnswer(res, { intro: false })}</details>`
-        : friendlyAnswer(res)
+        : withNote && !res.results.length
+          ? NO_MATCH
+          : friendlyAnswer(res)
       : run.outcome === "unsupported"
-        ? `<p>Sorry, I can't answer that from the facts I have. I know about ${esc(config.topic)}.</p>`
-        : `<p>Sorry, I couldn't work out how to answer that. Could you try rephrasing the question?</p>`;
+        ? withNote
+          ? NOT_COVERED
+          : `<p>Sorry, I can't answer that from the facts I have. I know about ${esc(config.topic)}.</p>`
+        : withNote
+          ? NOT_COMPLETED
+          : `<p>Sorry, I couldn't work out how to answer that. Could you try rephrasing the question?</p>`;
   return text + technicalDetails(run, phrased);
+}
+
+// ---- the optional note from the model's own knowledge ----
+
+const NOTE_STATUS = {
+  nothing: () => "The language model had nothing reliable to add.",
+  withheld: (r) => `The language model's note was left out because ${r.reason}.`,
+  cancelled: () => "Stopped.",
+  error: () => "The language model couldn't write this note.",
+};
+
+const withNoteSection = (answer) =>
+  `<section class="source"><h3>Dataset answer</h3>${answer}</section>
+   <section class="source ai-note"><h3>Additional AI knowledge</h3><div data-note></div></section>`;
+
+function renderNote(r) {
+  const body =
+    r.status === "ok"
+      ? `<p class="ai-notice">Generated from the language model's general knowledge. Not independently verified.</p>${paragraphs(r.text)}`
+      : `<p class="muted">${esc(NOTE_STATUS[r.status](r))}</p>`;
+  return `${body}<div class="tech"><h4>Background note <span class="muted">(${esc(modelInfo?.modelId ?? modelId)}, ${r.ms.toFixed(0)} ms, ${esc(r.status)}${r.reason ? `: ${esc(r.reason)}` : ""})</span></h4>
+    <details><summary>What the model was asked, and its reply</summary><pre>${esc(r.messages.map((m) => m.content).join("\n\n"))}</pre><pre>${esc(r.raw ?? "(no text)")}</pre></details></div>`;
+}
+
+// The note being written, if any. The next question does not wait for it to finish, but stops it.
+let note;
+async function stopNote() {
+  note?.controller.abort();
+  await note?.done;
+}
+
+function startNote(bubble, { question, facts, named }) {
+  const target = bubble.querySelector("[data-note]");
+  target.innerHTML = `<p><span class="typing"><span></span><span></span><span></span></span>Adding background… <button class="more" data-stop-note>Stop</button></p>`;
+  const controller = new AbortController();
+  const mine = { controller };
+  note = mine;
+  mine.done = supplement({ question, topic: config.topic, guidance: supplementary.guidance, facts, named, generator, signal: controller.signal })
+    .then((r) => {
+      log(`Background note: ${r.status}${r.reason ? ` (${r.reason})` : ""} in ${r.ms.toFixed(0)} ms`);
+      const chat = $("chat");
+      const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+      target.innerHTML = renderNote(r);
+      if (atEnd) chat.scrollTop = chat.scrollHeight;
+    })
+    .catch((e) => {
+      log(`Error: ${e.message}`);
+      target.innerHTML = gpuLostReply(e);
+      setReady(false);
+    })
+    .finally(() => {
+      if (note === mine) note = undefined;
+    });
 }
 
 function offTopicReply(gate) {
@@ -131,10 +205,13 @@ function offTopicReply(gate) {
 }
 
 // The search used names the question never mentions, so the model probably guessed.
-function unsureReply(run, names) {
+function unsureReply(run, names, withNote) {
   const res = run.attempts.at(-1).db.response;
   const list = names.map((n) => `“${esc(words(n))}”`).join(", ");
-  return `<p>I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?</p>
+  const intro = withNote
+    ? `I didn't find a clear answer to this in the dataset. My search was about ${list}, which your question doesn't mention.`
+    : `I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?`;
+  return `<p>${intro}</p>
     <details class="facts"><summary>Show what I found anyway</summary>${friendlyAnswer(res)}</details>${technicalDetails(run)}`;
 }
 
@@ -285,6 +362,7 @@ async function switchModel(id) {
   }
   ready = false;
   setReady(false);
+  await stopNote();
   document.querySelectorAll("[data-load]").forEach((b) => b.closest(".msg")?.remove());
   const old = generator;
   generator = modelInfo = undefined;
@@ -364,10 +442,22 @@ async function loadModel(bubble, switched = false) {
   }
 }
 
+// A fresh page gets a fresh GPU device; the model comes back from the browser cache.
+function gpuLostReply(e) {
+  ready = false;
+  setStatus("The connection to the GPU was lost: reload the page to continue", "Reload", "bad");
+  return (
+    `<p>I lost the connection to your computer's graphics processor (GPU). This can happen after the computer sleeps or the page is left idle for a long time.</p>` +
+    `<p>Please reload the page to carry on. The model is already downloaded, so it starts again quickly.</p>` +
+    `<p><button class="primary" data-reload>Reload page</button></p><p class="muted">${esc(e.message)}</p>`
+  );
+}
+
 async function onAsk(question) {
   question = question.trim();
   if (!question || !ready || busy) return;
   busy = true;
+  const withNote = !!supplementary && $("use-ai").checked;
   setReady(true);
   $("question").value = "";
   autoGrow();
@@ -379,10 +469,18 @@ async function onAsk(question) {
     (bubble.innerHTML = `<span class="typing"><span></span><span></span><span></span></span>${esc(stage)}… <span class="muted">${((performance.now() - t0) / 1000).toFixed(0)} s</span>`);
   tick();
   const timer = setInterval(tick, 500);
+  // The dataset's answer is shown before the model starts on a note.
+  const show = (answer, facts = "", named = []) => {
+    clearInterval(timer);
+    bubble.innerHTML = withNote ? withNoteSection(answer) : answer;
+    if (withNote) startNote(bubble, { question, facts, named });
+  };
   try {
+    await stopNote();
     const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
-    if (!gate.relevant) {
+    // With a note to come, a background question must not be turned away.
+    if (!gate.relevant && !withNote) {
       clearInterval(timer);
       bubble.innerHTML = offTopicReply(gate);
       return;
@@ -394,11 +492,16 @@ async function onAsk(question) {
         if (repair) stage = "Refining my search";
       },
     });
+    // A greeting can still become a search; its results would be nonsense as an answer.
+    if (!gate.relevant && run.outcome === "ok" && !usesQuestion(question, run.attempts.at(-1).reply.dsl)) {
+      log("The search uses nothing from the question, so its results are not shown");
+      show(NOT_COVERED + technicalDetails(run));
+      return;
+    }
     const ungrounded = run.outcome === "ok" ? ungroundedConstants(question, run.attempts.at(-1).reply.dsl) : [];
     if (ungrounded.length) {
       log(`Search uses ${ungrounded.join(", ")}, which the question does not mention`);
-      clearInterval(timer);
-      bubble.innerHTML = unsureReply(run, ungrounded);
+      show(unsureReply(run, ungrounded, withNote));
       return;
     }
     const response = run.outcome === "ok" ? run.attempts.at(-1).db.response : undefined;
@@ -411,20 +514,11 @@ async function onAsk(question) {
       });
       log(`Written answer ${phrased.ok ? "accepted" : `${phrased.skipped ? "skipped" : "rejected"} (${phrased.reason})`} in ${phrased.ms.toFixed(0)} ms`);
     }
-    clearInterval(timer);
-    bubble.innerHTML = renderRun(run, phrased);
+    show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response));
   } catch (e) {
     clearInterval(timer);
     log(`Error: ${e.message}`);
-    if (isGpuLost(e)) {
-      // A fresh page gets a fresh GPU device; the model comes back from the browser cache.
-      ready = false;
-      setStatus("The connection to the GPU was lost: reload the page to continue", "Reload", "bad");
-      bubble.innerHTML =
-        `<p>I lost the connection to your computer's graphics processor (GPU). This can happen after the computer sleeps or the page is left idle for a long time.</p>` +
-        `<p>Please reload the page to carry on. The model is already downloaded, so it starts again quickly.</p>` +
-        `<p><button class="primary" data-reload>Reload page</button></p><p class="muted">${esc(e.message)}</p>`;
-    } else bubble.innerHTML = `<p>Sorry, something went wrong: ${esc(e.message)}</p>`;
+    bubble.innerHTML = isGpuLost(e) ? gpuLostReply(e) : `<p>Sorry, something went wrong: ${esc(e.message)}</p>`;
   } finally {
     clearInterval(timer);
     busy = false;
@@ -460,6 +554,7 @@ $("show-tech").addEventListener("change", (e) => {
 });
 $("clear").addEventListener("click", () => {
   if (busy || !ready) return;
+  note?.controller.abort();
   $("chat").innerHTML = "";
   greet();
   setMenu(false);
@@ -482,6 +577,7 @@ $("chat").addEventListener("click", (e) => {
   if (chip && !chip.disabled) return onAsk(chip.dataset.question);
   if (e.target.closest("[data-load]")) return loadModel(e.target.closest(".bubble"), !!$("chat").querySelector(".suggestions"));
   if (e.target.closest("[data-reload]")) return location.reload();
+  if (e.target.closest("[data-stop-note]")) return void note?.controller.abort();
   const more = e.target.closest("[data-more]");
   if (more) {
     more.parentElement.querySelectorAll("[data-extra]").forEach((el) => (el.hidden = false));

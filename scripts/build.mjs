@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { createBeingDB } from "beingdb-wasm";
 import { buildPrompt, DEFAULT_TERMS } from "../src/prompt.js";
 import { buildSchema } from "../src/schema.js";
+import { MAX_GUIDANCE_CHARS } from "../src/supplement.js";
 import { build as buildDataset } from "./dataset.mjs";
 import { root, runtimeDir, webllmDir } from "./lib/server.mjs";
 
@@ -24,6 +25,14 @@ const isText = (v) => typeof v === "string" && v.trim() !== "";
 
 export function configProblems(config) {
   const problems = [];
+  const ai = config?.supplementaryKnowledge;
+  if (ai !== undefined) {
+    if (typeof ai?.enabled !== "boolean") problems.push(`"supplementaryKnowledge" needs "enabled": true or false`);
+    for (const key of Object.keys(ai ?? {}))
+      if (!["enabled", "promptGuidance"].includes(key)) problems.push(`"supplementaryKnowledge" has an unknown field "${key}" (expected enabled, promptGuidance)`);
+    if (ai?.promptGuidance !== undefined && !(isText(ai.promptGuidance) && ai.promptGuidance.length <= MAX_GUIDANCE_CHARS))
+      problems.push(`supplementaryKnowledge.promptGuidance must be text of at most ${MAX_GUIDANCE_CHARS} characters`);
+  }
   for (const key of ["title", "tagline", "topic", "greeting", "placeholder"]) if (!isText(config?.[key])) problems.push(`"${key}" must be text`);
   if (config?.model !== undefined && !isText(config.model)) problems.push(`"model" must be a WebLLM model id`);
   for (const [term, value] of Object.entries(config?.terms ?? {})) {
