@@ -26,6 +26,6 @@
     "beingdb-wasm": "https://github.com/beingdb/beingdb-wasm/releases/download/v0.6.1/beingdb-wasm-0.6.1.tgz"
   },
   "devDependencies": {
-    "playwright-core": "1.63.0"
+    "playwright-core": "1.66.1"
   }
 }
