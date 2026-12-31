@@ -93,17 +93,19 @@ const mentions = (answerTokens, value) => tokens(value).every((t) => answerToken
 export function checkAnswer(text, question, res, complete, dsl = "", knownWords = []) {
   const answer = String(text ?? "").trim();
   if (!answer) return { ok: false, reason: "empty answer" };
-  const answerTokens = new Set(tokens(answer));
   const values = [...new Set(res.results.slice(0, PHRASE_ROWS).flatMap((r) => res.variables.map((v) => displayValue(r[v]))))];
-  if (complete) {
-    const missing = values.filter((v) => !mentions(answerTokens, v));
-    if (missing.length) return { ok: false, reason: `leaves out ${missing.join(", ")}` };
-  }
+  const added = addedByAnswer(answer, question, res, values, dsl, knownWords);
+  if (added.length) return { ok: false, reason: `adds ${added.join(", ")}` };
+  const answerTokens = new Set(tokens(answer));
+  const missing = complete ? values.filter((v) => !mentions(answerTokens, v)) : [];
+  return missing.length ? { ok: false, reason: `leaves out ${missing.join(", ")}` } : { ok: true };
+}
+
+function addedByAnswer(answer, question, res, values, dsl, knownWords) {
   const known = new Set([...values.flatMap(tokens), ...tokens(question), ...tokens(dsl), ...knownWords.flatMap(tokens)]);
   const total = Math.max(res.total ?? 0, res.results.length);
   for (const n of [total, res.results.length, Math.min(res.results.length, PHRASE_ROWS)]) known.add(String(n));
-  const added = addedBy(answer, known);
-  return added.length ? { ok: false, reason: `adds ${added.join(", ")}` } : { ok: true };
+  return addedBy(answer, known);
 }
 
 function addedBy(answer, known) {
@@ -139,13 +141,95 @@ export function answerBlocks(text) {
   return blocks;
 }
 
-// One model call; never throws, so a failure only means falling back to the plain list.
+/**
+ * The answer in the model's words. Results with several columns, and answers that fail the check, are worded
+ * around a list that code fills in: the model mixes up which year belongs to which work.
+ */
 export async function phraseAnswer({ question, response, generator, dsl, signatures, topic, knownWords = [] }) {
-  const { messages, complete } = answerMessages(question, response, { dsl, signatures, topic });
-  const ignored = ignoredByQuery(question, dsl, knownWords);
-  if (ignored.length) return { text: "", ok: false, skipped: true, reason: `the search does not use ${ignored.join(", ")} from the question`, complete, messages, ms: 0 };
-  const check = (text) => checkAnswer(text, question, response, complete, dsl, knownWords);
-  return { ...(await write(generator, messages, check)), complete };
+  // A search that ignores a name in the question must not be worded as an answer about that name.
+  const asked = ignoredByQuery(question, dsl, knownWords).length ? "What did this search find?" : question;
+  let ms = 0;
+  let problem;
+  if (asked === question && (response.variables.length === 1 || response.results.length === 1)) {
+    const { messages, complete } = answerMessages(question, asAsked(response), { dsl, signatures, topic });
+    // Trimmed before the check, so that padding does not spoil a good first sentence.
+    const free = await write(generator, messages, (text) => checkAnswer(withoutPadding(text, response), question, response, complete, dsl, knownWords));
+    if (free.ok) return { ...free, raw: free.text, text: withoutPadding(free.text, response), complete };
+    ({ ms, reason: problem } = free);
+  }
+  const { items, max, total } = listItems(response);
+  const listed = await write(generator, listMessages(asked, response, { dsl, topic }), (text) => checkListed(text, asked, response, dsl, knownWords));
+  const result = { ...listed, ms: ms + listed.ms, complete: items.length === total && total <= max, first: problem };
+  const worded = response.variables.length > 1 ? listed.text.replace(DANGLING, `: ${LIST}`) : listed.text;
+  return listed.ok ? { ...result, raw: listed.text, text: worded.replace(LIST, () => shortList(items, max, total)) } : result;
+}
+
+const LIST = "[LIST]";
+// "created by: Time Check (David Hall)" would make the work the creator.
+const DANGLING = /(?:,\s+(?:created|made))?\s+(?:by|at|in|with|from|for|to)\s*:?\s*\[LIST\]/;
+const LISTED_ROWS = 10;
+const LISTED_WIDE_ROWS = 6;
+
+// Once every value has been named, further sentences are where a small model invents.
+function withoutPadding(text, res) {
+  const values = res.results.flatMap((r) => res.variables.map((v) => displayValue(r[v])));
+  let said = "";
+  for (const s of sentences(text)) {
+    said += s;
+    const all = new Set(tokens(said));
+    if (values.every((v) => mentions(all, v))) break;
+  }
+  return said.trim();
+}
+
+// Rows beyond the query's own limit were not asked for; rows cut by BeingDB's limit were.
+const asAsked = (res) => (res.truncated ? res : { ...res, total: res.results.length, hasMore: false });
+
+/** The rows in words, "Time Check (1971)", how many to name, and how many there are. */
+export function listItems(res) {
+  const items = res.results.map((r) => {
+    const [first, ...rest] = res.variables.map((v) => displayValue(r[v]));
+    return rest.length ? `${first} (${rest.join(", ")})` : first;
+  });
+  return { items, max: res.variables.length > 1 ? LISTED_WIDE_ROWS : LISTED_ROWS, total: Math.max(asAsked(res).total ?? 0, items.length) };
+}
+
+// Worked examples on a subject no dataset is likely to have.
+const LIST_EXAMPLES = [
+  ["Which openings did Ana Ruiz play, and when?", "opening (year)", `Ana Ruiz played these openings: ${LIST}.`],
+  ["Who beat Tobin Arkwell?", "player", `Tobin Arkwell was beaten by ${LIST}.`],
+  ["How many games did each player win?", "player (game count)", `This is how many games each player won: ${LIST}.`],
+  ["How many games did Ana Ruiz win?", "game count", `Ana Ruiz won ${LIST} games.`],
+  ["Which openings were played in 1994, and by whom?", "opening (player)", `These openings were played in 1994: ${LIST}.`],
+  ["What did this search find?", "club (city)", `These are chess clubs and their cities: ${LIST}.`],
+];
+
+export function listMessages(question, res, { dsl, topic }) {
+  const [first, ...rest] = res.variables.map(words);
+  const request = (q, items, search) => `Question: ${q}\n${search ? `Search:\n${search.trim()}\n` : ""}Items: ${items}`;
+  return [
+    {
+      role: "system",
+      content:
+        `You word the answers of a chatbot about ${topic}. The items that answer the question have been found, and replace ${LIST} in your reply.\n` +
+        `Reply with one plain, friendly sentence that answers the question and contains ${LIST} exactly once. ` +
+        `Do not name, count or describe the items yourself, and do not mention databases or searches.`,
+    },
+    ...LIST_EXAMPLES.flatMap(([q, items, a]) => [{ role: "user", content: request(q, items) }, { role: "assistant", content: a }]),
+    { role: "user", content: request(question, rest.length ? `${first} (${rest.join(", ")})` : first, dsl) },
+  ];
+}
+
+function checkListed(text, question, res, dsl, knownWords) {
+  const parts = text.split(LIST);
+  if (parts.length !== 2) return { ok: false, reason: `has ${parts.length - 1} lists` };
+  const around = parts.join(" ");
+  const known = new Set([question, dsl ?? "", ...knownWords].flatMap(tokens));
+  const added = addedBy(around, known);
+  if (added.length) return { ok: false, reason: `adds ${added.join(", ")}` };
+  const said = ` ${tokens(around).join(" ")} `;
+  const named = res.results.flatMap((r) => res.variables.map((v) => tokens(displayValue(r[v])))).find((t) => t.length && said.includes(` ${t.join(" ")} `) && !t.every((w) => known.has(w)));
+  return named ? { ok: false, reason: `names ${named.join(" ")} outside the list` } : { ok: true };
 }
 
 async function write(generator, messages, check) {

@@ -137,7 +137,7 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     assert.equal(await calls(page), await calls(plain));
     assert.match(await (await ask(page, WHO)).innerText(), /^I can't answer that from the facts I have/);
     assert.match(await (await ask(page, WHO_REJECTED)).innerText(), /^That doesn't look like a question I can answer/);
-    assert.match(await (await ask(page, FUNDED)).innerText(), /^I found \d+ results: .+ and \d+ more\.\s+Show all \d+$/);
+    assert.match(await (await ask(page, FUNDED)).innerText(), /^Here is what I found: .+ and \d+ more\.\s+Show all \d+$/);
     assert.ok(!(await kinds(page)).includes("note"));
     await plain.close();
     await page.close();
@@ -148,8 +148,12 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     await setAssisted(page, false);
     await ask(page, FOUND);
     await setAssisted(page, true);
+    assert.equal(await (await ask(page, FOUND)).innerText(), SENTENCE);
+    assert.ok(!(await kinds(page)).includes("note"), "no note is written that would not be shown");
+    await showDetails(page);
     const bubble = await ask(page, FOUND, { note: true });
-    assert.match(await bubble.innerText(), new RegExp(`^${SENTENCE}\\s+From general knowledge:\\s+${NOTE}$`));
+    await showDetails(page, false);
+    assert.equal(await bubble.innerText(), SENTENCE);
 
     await showDetails(page);
     const dataset = section(bubble, "Dataset answer");
@@ -160,7 +164,7 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     assert.match(await ai.innerText(), new RegExp(NOTE));
 
     const calls = await page.evaluate(() => window.fake.calls);
-    assert.deepEqual(calls.map((c) => c.kind), ["relevance", "query", "answer", "relevance", "query", "answer", "note"]);
+    assert.deepEqual(calls.map((c) => c.kind), ["relevance", "query", "answer", "relevance", "query", "answer", "relevance", "query", "answer", "note"]);
     for (const i of [0, 1, 2]) assert.deepEqual(calls[i], calls[i + 3], "the option does not change the other prompts");
     const prompt = calls.at(-1).messages.map((m) => m.content).join("\n");
     assert.match(prompt, /Explain video art terms\./);
@@ -203,9 +207,11 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     assert.match(text, /^Kevin Atherton is an interviewed artist\. They collaborated with .+ were employed by Cardiff, Chelsea, Maidstone, Middlesex and 5 others\.$/);
     assert.doesNotMatch(text, /visionary/, "a sentence no fact supports is left out");
     assert.match(await (await ask(page, FUNDED, { note: true })).innerText(), /^Peter Donebauer was funded by the Arts Council of Great Britain, EMI, .+ Gulbenkian Foundation\.$/);
-    assert.deepEqual(await kinds(page), ["answer", "note", "answer", "note"]);
+    assert.deepEqual(await kinds(page), ["answer", "note", "answer"]);
+    await page.evaluate(() => (window.fake.note = "Kevin Atherton was interviewed for REWIND."));
+    assert.match(await (await ask(page, WHO, { note: true })).innerText(), /5 others\.\s+Kevin Atherton was interviewed for REWIND\.$/);
     await showDetails(page);
-    assert.match(await page.locator(".msg").nth(-3).innerText(), /Everything recorded about Kevin Atherton[\s\S]*Work created by Kevin Atherton: [\s\S]*I have no reliable information/);
+    assert.match(await page.locator(".msg").nth(-5).innerText(), /Everything recorded about Kevin Atherton[\s\S]*Work created by Kevin Atherton: [\s\S]*I have no reliable information/);
     assert.deepEqual(page.problems, []);
     await page.close();
   });

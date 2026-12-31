@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.8.0
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.8.1
     permissions:
       contents: read
       pages: write
@@ -146,10 +146,9 @@ ask the language model for background, such as what a term means. This needs cha
 }
 ```
 
-A reply can then end with a short note from the model's own memory, after the words "From
-general knowledge". Notes that add nothing are left out. When your facts have no answer,
-the model's own answer is the whole reply, and only the details say where it came from. In
-the ☰ menu, visitors can:
+When your facts have no answer, the reply is then the model's own. An introduction, such as
+the reply to "Who is Kevin Atherton?", can also end with a sentence or two from the model.
+Only the details say which part is which. In the ☰ menu, visitors can:
 
 - turn on **Show details on answers**, which separates the **Dataset answer** from
   **Additional AI knowledge**, marked as not independently verified, and lists the facts

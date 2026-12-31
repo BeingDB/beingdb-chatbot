@@ -171,14 +171,56 @@ test("ignoredByQuery finds names and numbers in the question that the search doe
   assert.deepEqual(ignoredByQuery("Which artists were interviewed for Rewind?", "find A\nwhere\n  interviewed_artist(A)"), ["Rewind"]);
 });
 
-test("phraseAnswer does not call the model when the search ignores the question's names", async () => {
-  let called = false;
-  const generator = { complete: async () => ((called = true), { text: "x", finish: "stop" }) };
+const scripted = (...texts) => {
+  const calls = [];
+  return { calls, complete: async (messages) => (calls.push(messages), { text: texts[calls.length - 1], finish: "stop" }) };
+};
+const early = response(["Work", "Year"], [["changing", "1973"], ["time_check", "1971"]]);
+const earlyDsl = "find Work, Year\nwhere\n  year_created(Work, Year)\n  Year < @1975";
+
+test("phraseAnswer: with several columns the model words the sentence and code fills in the rows", async () => {
+  const generator = scripted("These works were made before 1975: [LIST].");
+  const r = await phraseAnswer({ question: "Which works were created before 1975, and when?", response: early, generator, dsl: earlyDsl });
+  assert.deepEqual([r.ok, r.text, r.complete], [true, "These works were made before 1975: Changing (1973) and Time Check (1971).", true]);
+  assert.doesNotMatch(generator.calls[0].at(-1).content, /Time Check/);
+});
+
+test("phraseAnswer: an answer that fails the check is worded again around the list", async () => {
+  const works = response(["Work"], [["running_time"], ["split_seconds"]]);
+  const generator = scripted("Only Running Time was created.", "The works are [LIST].");
+  const r = await phraseAnswer({ question: "Which works?", response: works, generator, dsl: "find Work\nwhere\n  work(Work)" });
+  assert.deepEqual([r.ok, r.text, r.first], [true, "The works are Running Time and Split Seconds.", "leaves out Split Seconds"]);
+});
+
+test("phraseAnswer rejects a sentence without the list, or that adds or names something", async () => {
+  for (const text of ["They were made in 1973.", "[LIST] and [LIST].", "Paul McCartney made [LIST].", "Ten works from 1960: [LIST].", "Changing is the first of [LIST]."]) {
+    const r = await phraseAnswer({ question: "Which works were created before 1975, and when?", response: early, generator: scripted(text), dsl: earlyDsl });
+    assert.equal(r.ok, false, text);
+  }
+});
+
+test("phraseAnswer: what follows a complete answer is dropped, and a list never follows \"by\"", async () => {
+  const year = response(["Year"], [["1968"]], { total: 36, hasMore: true });
+  const first = await phraseAnswer({ question: "When was the earliest work created?", response: year, generator: scripted("The earliest work was created in 1968. For example, the first issue of Radio Times came out then."), dsl: "find Year\nwhere\n  year_created(_, Year)\norder by Year ascending\nlimit 1" });
+  assert.deepEqual([first.text, first.complete], ["The earliest work was created in 1968.", true]);
+  const by = await phraseAnswer({ question: "Which works, and by whom?", response: response(["Work", "Artist"], [["time_check", "david_hall"]].concat([["homing", "mike_stubbs"]])), generator: scripted("These works were created by: [LIST]."), dsl: "find Work, Artist\nwhere\n  created_by(Work, Artist)" });
+  assert.equal(by.text, "These works were created: Time Check (David Hall) and Homing (Mike Stubbs).");
+});
+
+test("phraseAnswer: rows beyond the query's own limit are not counted as more", async () => {
+  const top = response(["Artist", "count(Work)"], [["elsa_stansfield", "24"]], { total: 19, hasMore: true });
+  const r = await phraseAnswer({ question: "Which artist created the most works?", response: top, generator: scripted("They made works in Paris.", "The artist with the most works is [LIST]."), dsl: "find Artist, count(Work)\nwhere\n  created_by(Work, Artist)\norder by count(Work) descending\nlimit 1" });
+  assert.equal(r.text, "The artist with the most works is Elsa Stansfield (24).");
+  assert.equal(r.complete, true);
+});
+
+test("phraseAnswer does not word an answer about names the search ignored", async () => {
   const res = response(["Person"], [["mike_stubbs"]]);
-  const r = await phraseAnswer({ question: "Who funded Peter Donebauer?", response: res, generator, dsl: "find Person\nwhere\n  funded_by(Person, _)" });
-  assert.equal(called, false);
-  assert.equal(r.ok, false);
-  assert.equal(r.skipped, true);
+  const args = { question: "Who funded Peter Donebauer?", response: res, dsl: "find Person\nwhere\n  funded_by(Person, _)" };
+  const good = scripted("These people were funded: [LIST].");
+  assert.equal((await phraseAnswer({ ...args, generator: good })).text, "These people were funded: Mike Stubbs.");
+  assert.doesNotMatch(JSON.stringify(good.calls), /Donebauer/);
+  assert.equal((await phraseAnswer({ ...args, generator: scripted("The funders of Peter Donebauer: [LIST].") })).ok, false);
 });
 
 test("checkAnswer rejects an empty answer", () => {

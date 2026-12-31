@@ -2,7 +2,7 @@ import { setupDatabase, setupModel, modelIsCached, CHAT_MODELS } from "./setup.j
 import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
-import { displayValue, words, header, isAggregate, ignoredByQuery, phraseAnswer, phraseRecorded, recordedLines, recordedSentences, shortList, answerBlocks } from "./answer.js";
+import { displayValue, words, header, isAggregate, ignoredByQuery, listItems, phraseAnswer, phraseRecorded, recordedLines, recordedSentences, shortList, answerBlocks } from "./answer.js";
 import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
 import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
 import { describe, describeLinked, findNamed, missesNames } from "./about.js";
@@ -77,20 +77,18 @@ function factList(res) {
   return `${body}${moreButton(n)}`;
 }
 
-// The rows as one sentence, for when the model's own is missing or wrong.
+// The rows as one sentence, for when the model's own fails the check twice.
 function plainSentence(res) {
   const vars = res.variables;
-  const n = Math.max(res.total ?? 0, res.results.length);
-  const items = res.results.map((r) => vars.map((v) => displayValue(r[v])).join(" – "));
+  const { items, max, total } = listItems(res);
   if (vars.length === 1 && isAggregate(vars[0])) return `The ${words(vars[0])} is ${items[0]}.`;
-  const noun = vars.length === 1 ? words(vars[0]) : "result";
-  return `I found ${res.hasMore || res.truncated ? "at least " : ""}${n} ${n === 1 ? noun : plural(noun)}: ${shortList(items, SHOWN, n)}.`;
+  return `Here is what I found: ${shortList(items, max, total)}.`;
 }
 
 // The written answer, with a way to see every row when the text names only some.
 function answerHtml(res, phrased) {
   const n = res.results.length;
-  const partial = phrased?.ok ? !phrased.complete : n > SHOWN;
+  const partial = phrased?.ok ? !phrased.complete : n > listItems(res).max;
   return (
     (phrased?.ok ? paragraphs(phrased.text) : `<p>${esc(plainSentence(res))}</p>`) +
     (partial ? `<details class="facts"><summary>Show all ${n}${res.hasMore || res.truncated ? "+" : ""}</summary>${factList(res)}</details>` : "") +
@@ -101,7 +99,7 @@ function answerHtml(res, phrased) {
 const writtenDetails = (phrased) =>
   phrased
     ? `<details${phrased.ok ? "" : " open"}><summary>Written answer: ${phrased.ok ? `<span class="ok">passed the check</span>` : `<span class="warn">${phrased.skipped ? "skipped" : "rejected"} (${esc(phrased.reason)}); showing a plain sentence</span>`} · ${phrased.ms.toFixed(0)} ms</summary>
-      <pre>${esc(phrased.messages.at(-1).content)}</pre><pre>${esc(phrased.raw || phrased.text || "(no text)")}</pre></details>`
+      ${phrased.first ? `<p>First try: ${esc(phrased.first)}</p>` : ""}<pre>${esc(phrased.messages.at(-1).content)}</pre><pre>${esc(phrased.raw || phrased.text || "(no text)")}</pre></details>`
     : "";
 
 function technicalDetails(run, phrased) {
@@ -163,20 +161,20 @@ const NOTE_STATUS = {
   error: () => "The language model couldn't write this note.",
 };
 
-// With nothing found, the dataset's part stays hidden while the model may still have an answer.
-const withNoteSection = (answer, noData) =>
+// The model's part shows by default when the facts had nothing (in place of the dataset's part), or to introduce something.
+const withNoteSection = (answer, noData, introduces) =>
   `<section class="source${noData ? " tech-only" : ""}" data-answer><h3 class="tech-only">Dataset answer</h3>${answer}</section>
-   <section class="source ai-note"><h3 class="tech-only">Additional AI knowledge</h3><div data-note></div></section>`;
+   <section class="source ai-note${noData || introduces ? "" : " tech-only"}"><h3 class="tech-only">Additional AI knowledge</h3><div data-note></div></section>`;
 
 // "I have no reliable information about X" says nothing a reader needs.
 const SAYS_NOTHING = /^I have no reliable information\b[^.]*\.?$/i;
 const isUseful = (r) => r.status === "ok" && !SAYS_NOTHING.test(r.text);
 
-function renderNote(r, noData) {
+function renderNote(r) {
   const body =
     r.status === "ok"
       ? `<p class="ai-notice tech-only">Generated from the language model's general knowledge. Not independently verified.</p>` +
-        (isUseful(r) ? `${noData ? "" : `<p class="lead">From general knowledge:</p>`}${paragraphs(r.text)}` : `<div class="tech-only">${paragraphs(r.text)}</div>`)
+        (isUseful(r) ? paragraphs(r.text) : `<div class="tech-only">${paragraphs(r.text)}</div>`)
       : `<p class="muted tech-only">${esc(NOTE_STATUS[r.status](r))}</p>`;
   return `${body}<div class="tech"><h4>Background note <span class="muted">(${esc(modelInfo?.modelId ?? modelId)}, ${r.ms.toFixed(0)} ms, ${esc(r.status)}${r.reason ? `: ${esc(r.reason)}` : ""})</span></h4>
     <details><summary>What the model was asked, and its reply</summary><pre>${esc(r.messages.map((m) => m.content).join("\n\n"))}</pre><pre>${esc(r.raw ?? "(no text)")}</pre></details></div>`;
@@ -189,7 +187,7 @@ async function stopNote() {
   await note?.done;
 }
 
-function startNote(bubble, { question, facts, named, noData }) {
+function startNote(bubble, { question, facts, named }) {
   const target = bubble.querySelector("[data-note]");
   target.innerHTML = `<p><span class="typing"><span></span><span></span><span></span></span><span class="tech-only">Adding background… <button class="more" data-stop-note>Stop</button></span></p>`;
   const controller = new AbortController();
@@ -200,7 +198,7 @@ function startNote(bubble, { question, facts, named, noData }) {
       log(`Background note: ${r.status}${r.reason ? ` (${r.reason})` : ""} in ${r.ms.toFixed(0)} ms`);
       const chat = $("chat");
       const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 150;
-      target.innerHTML = renderNote(r, noData);
+      target.innerHTML = renderNote(r);
       if (!isUseful(r)) bubble.querySelector("[data-answer]").classList.remove("tech-only");
       if (atEnd) chat.scrollTop = chat.scrollHeight;
     })
@@ -258,7 +256,8 @@ async function aboutReply(question, { introduce = false } = {}) {
 
 async function introduction(question, choice) {
   const about = await describe(db, choice);
-  return about && writeRecorded(question, about, { kinds: about.kinds, groups: about.groups.slice(0, GROUPS_WRITTEN) });
+  if (!about) return null;
+  return { ...(await writeRecorded(question, about, { kinds: about.kinds, groups: about.groups.slice(0, GROUPS_WRITTEN) })), introduces: true };
 }
 
 // Only what was asked, for the thing itself or else for the things it made.
@@ -572,11 +571,13 @@ async function onAsk(question, choice) {
   // The dataset's answer is shown before the model starts on a note.
   let understood = "";
   let answered;
-  const show = (dataset, facts = "", named = [], noData = false) => {
+  const show = (dataset, facts = "", named = [], { noData = false, introduces = false } = {}) => {
     clearInterval(timer);
     const answer = dataset + understood;
-    bubble.innerHTML = withNote ? withNoteSection(answer, noData) : answer;
-    if (withNote) startNote(bubble, { question, facts, named, noData });
+    // Below other answers the note is only a detail, so it is not written unless details are on.
+    const noted = withNote && (noData || introduces || $("show-tech").checked);
+    bubble.innerHTML = noted ? withNoteSection(answer, noData, introduces) : answer;
+    if (noted) startNote(bubble, { question, facts, named });
   };
   try {
     await stopNote();
@@ -589,7 +590,7 @@ async function onAsk(question, choice) {
     const direct = choice ? await introduction(question, choice) : assisted && (await directReply(question));
     if (direct) {
       answered = direct.response;
-      return show(direct.html, direct.facts, direct.named);
+      return show(direct.html, direct.facts, direct.named, direct);
     }
     const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
@@ -618,13 +619,13 @@ async function onAsk(question, choice) {
     if (missed) log(`The search does not use ${ignored.join(", ")} from the question, so its results are not shown`);
     if (assisted && (unrelated || ungrounded.length || missed || !response?.results.length)) {
       const about = await aboutReply(question);
-      if (about) return show(about.html + technicalDetails(run), about.facts, about.named, about.noData);
+      if (about) return show(about.html + technicalDetails(run), about.facts, about.named, about);
     }
-    if (unrelated) return show(NOT_COVERED + technicalDetails(run), "", [], true);
+    if (unrelated) return show(NOT_COVERED + technicalDetails(run), "", [], { noData: true });
     if (ungrounded.length) return show(unsureReply(run, ungrounded));
     const phrased = response?.results.length ? await writeAnswer(question, dsl, response) : undefined;
     answered = response;
-    show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response), !response?.results.length);
+    show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response), { noData: !response?.results.length });
   } catch (e) {
     clearInterval(timer);
     log(`Error: ${e.message}`);

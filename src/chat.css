@@ -117,11 +117,7 @@ pre { background: #f4f4f6; padding: 0.6rem; overflow: auto; font-size: 0.8rem; b
 .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
 
 .source h3 { margin: 0 0 0.2rem; font-size: 0.8rem; color: var(--muted); }
-.lead, .lead + p { display: inline; }
-.lead { color: var(--muted); margin-right: 0.3rem !important; }
-.ai-note:has(.lead, .typing) { margin-top: 0.5rem; }
 body.show-tech .ai-note { margin-top: 0.7rem; padding: 0.55rem 0.75rem; border: 1px dashed #b9bcc9; border-radius: 0.6rem; background: var(--bg); font-size: 0.92rem; }
-body.show-tech .lead { display: none; }
 .ai-note .ai-notice { color: var(--warn); font-size: 0.82rem; }
 
 .composer {

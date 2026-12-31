@@ -223,8 +223,12 @@ The three policies are one option, `--repair-policy model|db-guided|proven-only`
 A reply is a short text, whichever way the facts were found. The model always writes it,
 in a separate call, and code checks it:
 
-- **From a query's rows** (`phraseAnswer`): it may not leave out a value from a complete
-  result, or add a name or number.
+- **From a query's rows** (`phraseAnswer`): with one column, it may not leave out a value
+  from a complete result, or add a name or number. With several columns, or when that
+  check fails, the model words a sentence around `[LIST]`, without seeing the rows, and
+  code puts them in: "These works were made before 1975: Time Check (1971)...". Given the
+  rows, Llama 3.2 3B left some out or gave works the wrong year, which the check can't
+  always see.
 - **From what is recorded about a name** (`phraseRecorded`): each sentence must be
   supported by one fact: its values, its relation, and nearly all its words. Asked for
   flowing prose, Llama 3.2 3B called a work an artist and praised everyone, so the prompt
@@ -233,7 +237,9 @@ in a separate call, and code checks it:
 
 When the check fails, code builds plain sentences from the facts. When there are no facts,
 the reply is the AI note if there is a useful one, and otherwise a fixed sentence. A result
-too long to name in full gets a **Show all** link.
+too long to name in full gets a **Show all** link. A useful note also ends an introduction
+("What is a Portapak?"). Below other answers it is only a detail, and is not written unless
+details are on.
 
 **Show details on answers** (`body.show-tech`) reveals what is always in the page: the
 dataset and AI sections, the facts used, the query, the checks and timings.
