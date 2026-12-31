@@ -53,14 +53,14 @@ const queries = ${JSON.stringify({
   [BROKEN]: "find Work\nwhere\n  no_such_predicate(Work)",
 })};
 const fake = (window.fake = { calls: [], note: ${JSON.stringify(NOTE)}, hold: false });
-const kindOf = (r) => (r.response_format ? "query" : /exactly one word/.test(r.messages[0].content) ? "relevance" : /background notes/.test(r.messages[0].content) ? "note" : "answer");
+const kindOf = (r) => (r.response_format ? "query" : /You sort messages/.test(r.messages[0].content) ? "general" : /exactly one word/.test(r.messages[0].content) ? "relevance" : /background notes/.test(r.messages[0].content) ? "note" : "answer");
 const engine = {
   async unload() {},
   interruptGenerate: () => fake.release?.(),
   chat: { completions: { async create(request) {
     const kind = kindOf(request);
     fake.calls.push({ kind, messages: request.messages });
-    let text = { relevance: ${JSON.stringify([REJECTED, GREETING, WHO_REJECTED])}.includes(request.messages.at(-1).content) ? "NO" : "YES", answer: Object.entries(${JSON.stringify(ANSWERS)}).find(([q]) => request.messages.at(-1).content.startsWith("Question: " + q + "\\n"))?.[1] ?? ${JSON.stringify(SENTENCE)}, note: fake.note }[kind];
+    let text = { relevance: ${JSON.stringify([REJECTED, GREETING, WHO_REJECTED])}.includes(request.messages.at(-1).content) ? "NO" : "YES", general: "SPECIFIC", answer: Object.entries(${JSON.stringify(ANSWERS)}).find(([q]) => request.messages.at(-1).content.startsWith("Question: " + q + "\\n"))?.[1] ?? ${JSON.stringify(SENTENCE)}, note: fake.note }[kind];
     if (kind === "query") text = queries[request.messages.findLast((m, i) => i > 0 && queries[m.content])?.content];
     if (kind === "note" && fake.hold) await new Promise((resolve) => (fake.release = resolve));
     if (kind === "note" && fake.fail) throw new Error("out of memory");
@@ -221,7 +221,7 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     assert.equal(await (await ask(page, LIVES)).innerText(), "I don't have that recorded for Kevin Atherton.");
     assert.equal(await (await ask(page, FUNDED_WHEN)).innerText(), ANSWERS[FUNDED_WHEN]);
     assert.equal(await (await ask(page, MEDIA)).innerText(), ANSWERS[MEDIA]);
-    assert.deepEqual(await kinds(page), ["relevance", "query", "relevance", "query", "answer", "relevance", "query", "answer"]);
+    assert.deepEqual(await kinds(page), ["relevance", "query", "general", "relevance", "query", "answer", "relevance", "query", "answer"]);
     assert.deepEqual(page.problems, []);
     await page.close();
   });

@@ -66,6 +66,13 @@ test("\"what about\" repeats the last question for another name", async () => {
   assert.equal(await after([], "What about David Hall?"), "What about David Hall?");
 });
 
+test("\"tell me more\" means the last subject", async () => {
+  for (const question of ["Tell me more", "tell me more please", "More", "What else?", "What else do you know?", "Go on"]) assert.equal(await after(mike, question), "Tell me more about Mike Stubbs", question);
+  assert.equal(await after(mike, "tell me more about him"), "tell me more about Mike Stubbs");
+  assert.equal(await after([], "Tell me more"), "Tell me more");
+  assert.equal(await after(mike, "Which works are more than 10 minutes long?"), "Which works are more than 10 minutes long?");
+});
+
 test("follow-ups can be looked up without the model", async () => {
   const last = async (earlier, question) => (await directLookup(db, await after(earlier, question)))?.dsl?.split("\n").at(-1).trim() ?? null;
   assert.equal(await last(mike, "What did he make?"), "created_by(Work, mike_stubbs)");

@@ -35,6 +35,39 @@ export async function checkRelevance({ question, generator, topic, onTopic }) {
   }
 }
 
+// Worked examples on a subject no dataset is likely to have.
+const GENERAL_EXAMPLES = [
+  ["tell more about ana ruiz", "Ana Ruiz", "GENERAL"],
+  ["Where does Ana Ruiz live now?", "Ana Ruiz", "SPECIFIC"],
+  ["what's the deal with the Sicilian Defence", "Sicilian Defence", "GENERAL"],
+  ["Did Ana Ruiz win any prizes?", "Ana Ruiz", "SPECIFIC"],
+  ["im curious about tobin arkwell", "Tobin Arkwell", "GENERAL"],
+  ["How old is Tobin Arkwell?", "Tobin Arkwell", "SPECIFIC"],
+];
+
+/** Asks the model whether a question wants to know about `name` in general. Leans to no; only a lost GPU is thrown. */
+export async function wantsIntroduction({ question, name, generator }) {
+  const request = (q, n) => `Name: ${n}\nMessage: ${q}`;
+  const messages = [
+    {
+      role: "system",
+      content:
+        `You sort messages that mention a name. Reply with exactly one word.\n` +
+        `GENERAL: the message asks who or what the name is, or to hear about it, in any wording or language.\n` +
+        `SPECIFIC: the message asks for a particular detail, such as a date, place, number, reason or relationship.`,
+    },
+    ...GENERAL_EXAMPLES.flatMap(([q, n, a]) => [{ role: "user", content: request(q, n) }, { role: "assistant", content: a }]),
+    { role: "user", content: request(question, name) },
+  ];
+  try {
+    const gen = await generator.complete(messages, undefined, { temperature: 0, maxTokens: 4 });
+    return /^\W*general\b/i.test(gen.text ?? "");
+  } catch (e) {
+    if (isGpuLost(e)) throw e;
+    return false;
+  }
+}
+
 // Atoms and strings the search uses as constants, e.g. written_by(Book, jane_austen) or contains "world".
 export function queryConstants(dsl) {
   const constants = [];

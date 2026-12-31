@@ -48,9 +48,10 @@ test("anything more is left to the model", async () => {
 });
 
 test("asking only about a name needs no query", async () => {
-  for (const question of ["Who is Kevin Atherton?", "Kevin Atherton", "Tell me about Judith Godard", "What is the Tate?", "What do you know about the BBC?", "Tell me about Hall"])
+  for (const question of ["Who is Kevin Atherton?", "Kevin Atherton", "Tell me about Judith Godard", "What is the Tate?", "What do you know about the BBC?", "Tell me about Hall", "tell more about anna ridley", "whos anna ridley", "I'd like to know more about Anna Ridley please", "Can you give me some background on Anna Ridley?", "anna ridley bio", "What else do you know about Anna Ridley?", "How about Anna Ridley?"])
     assert.deepEqual(await directLookup(db, question), { about: true }, question);
-  assert.equal(await directLookup(db, "What is Kevin Atherton's email address?"), null);
+  for (const question of ["What is Kevin Atherton's email address?", "Where is Kevin Atherton?", "How is Kevin Atherton?", "What did Kevin Atherton say?", "What is Kevin Atherton like to work with?"])
+    assert.equal(await directLookup(db, question), null, question);
 });
 
 test("every benchmark question answered this way gets the reference answer", async () => {

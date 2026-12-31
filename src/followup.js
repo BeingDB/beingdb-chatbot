@@ -1,7 +1,8 @@
 // Follow-up questions: after "Who is Mike Stubbs?", "What did he make?" becomes "What did Mike Stubbs make?".
 // Done before anything else reads the question, so lookups and prompts work as for a full question.
-import { displayValue } from "./answer.js";
+import { displayValue, tokens } from "./answer.js";
 import { findNamed } from "./about.js";
+import { asksInGeneral } from "./direct.js";
 
 const PRONOUN = /\b(he|she|him|his|hers?|they|them|theirs?|its?)\b/gi;
 const POSSESSIVE = new Set(["his", "hers", "their", "theirs", "its"]);
@@ -47,6 +48,9 @@ export function createConversation(db) {
       if (previous && found.length === 1 && WHAT_ABOUT.test(question.slice(0, first.start)) && /^\W*$/.test(question.slice(first.end)))
         return previous.question.slice(0, previous.start) + first.name + previous.question.slice(previous.end);
       if (!subjects.length) return question;
+      // "Tell me more", "what else?", "go on"
+      if (!found.length && (/^\W*(go on|continue)\W*$/i.test(question) || (/\b(more|else)\b/i.test(question) && asksInGeneral(tokens(question)))))
+        return `Tell me more about ${subjects[0].name}`;
       let text = "";
       let end = 0;
       for (const m of question.matchAll(PRONOUN)) {

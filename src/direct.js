@@ -4,7 +4,14 @@ import { tokens, words } from "./answer.js";
 import { findNamed } from "./about.js";
 
 const FILLERS = new Set(["the", "a", "an", "else", "also"]);
-const ABOUT = /^((and |(what|how) about )?@|(who|what) (is|are|was|were) @|(please )?tell me (more )?about @|what (do|can) you (know|tell me) about @)$/;
+// A request made only of these, and a name, asks about it in general.
+const GENERAL = new Set(
+  ("@ about and any anything background bio biography brief can could d describe details do everything explain facts find get give have hear hi hello i id info information " +
+    "introduce introduction is are was were know learn let like ll ls me more now of ok okay on out overview please pls profile quick s say show so some something story " +
+    "summarise summarize summary tell than thanks then there to us want what whats who whos would you your").split(" "),
+);
+/** Whether words (tokens, with @ for a name) ask for nothing in particular: "tell more about @", "who is @". */
+export const asksInGeneral = (asked) => asked.filter((t) => !FILLERS.has(t)).join(" ") === "how about @" || asked.every((t) => FILLERS.has(t) || GENERAL.has(t));
 
 // "funded" also matches "fund", and "created" matches "create" and "make".
 const forms = (verb) => {
@@ -38,8 +45,9 @@ export async function directLookup(db, question) {
   if (!found.length || found.some((f) => f.start !== found[0].start)) return null;
   const { literal, start, end } = found[0];
   const rest = (s) => tokens(s).filter((t) => !FILLERS.has(t));
-  const asked = [...rest(question.slice(0, start)), "@", ...rest(question.slice(end))].join(" ");
-  if (ABOUT.test(asked)) return { about: true };
+  const words = [...rest(question.slice(0, start)), "@", ...rest(question.slice(end))];
+  if (asksInGeneral(words)) return { about: true };
+  const asked = words.join(" ");
   if (found.length > 1) return null;
   const { status, response } = await db.about(literal, 1);
   if (status !== "ok") return null;

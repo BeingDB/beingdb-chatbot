@@ -3,7 +3,7 @@ import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
 import { displayValue, words, header, isAggregate, ignoredByQuery, listItems, phraseAnswer, phraseRecorded, recordedLines, recordedSentences, shortList, answerBlocks } from "./answer.js";
-import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
+import { checkRelevance, ungroundedConstants, usesQuestion, wantsIntroduction } from "./guard.js";
 import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
 import { describe, describeLinked, findNamed, missesNames } from "./about.js";
 import { directLookup } from "./direct.js";
@@ -254,10 +254,18 @@ async function aboutReply(question, { introduce = false } = {}) {
   return introduce ? introduction(question, found[0]) : relevantAnswer(question, found[0]);
 }
 
+// How many kinds of fact this conversation has already covered, by literal.
+let introduced = new Map();
+
 async function introduction(question, choice) {
   const about = await describe(db, choice);
   if (!about) return null;
-  return { ...(await writeRecorded(question, about, { kinds: about.kinds, groups: about.groups.slice(0, GROUPS_WRITTEN) })), introduces: true };
+  const from = /\b(more|else)\b/i.test(question) ? (introduced.get(choice.literal) ?? 0) : 0;
+  if (from && from >= about.groups.length)
+    return { html: `<p>That's everything I have recorded about ${esc(about.name)}.</p>${everythingDetails(about)}`, facts: "", named: about.named };
+  introduced.set(choice.literal, from + GROUPS_WRITTEN);
+  const recorded = { kinds: from ? [] : about.kinds, groups: about.groups.slice(from, from + GROUPS_WRITTEN) };
+  return { ...(await writeRecorded(question, about, recorded)), introduces: !from };
 }
 
 // Only what was asked, for the thing itself or else for the things it made.
@@ -267,6 +275,10 @@ async function relevantAnswer(question, choice) {
   const groups = about.groups.filter((g) => g.relevant);
   if (groups.length) return writeRecorded(question, about, { groups });
   const linked = await describeLinked(db, choice, question);
+  if (!linked && (await wantsIntroduction({ question, name: about.name, generator }))) {
+    log("The model reads this as a general question");
+    return introduction(question, choice);
+  }
   if (!linked) return { html: `<p>I don't have that recorded for ${esc(about.name)}.</p>${everythingDetails(about)}`, facts: "", named: about.named, noData: true };
   const rows = linked.items.flatMap((item) =>
     item.groups.map((g) => ({ ...g, subject: item.name, link: linked.link, heading: `${item.name} (${linked.link}), ${g.heading.toLowerCase()}` })),
