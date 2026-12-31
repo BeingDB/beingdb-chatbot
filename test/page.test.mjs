@@ -250,6 +250,18 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     await page.close();
   });
 
+  test("the last reply is not pressed against the bottom edge", async () => {
+    const page = await open(allowed);
+    for (let i = 0; i < 8; i++) await ask(page, FOUND, { note: true });
+    const gap = () => {
+      const chat = document.querySelector("#chat");
+      const space = chat.getBoundingClientRect().bottom - document.querySelector(".msg:last-child .bubble").getBoundingClientRect().bottom;
+      return chat.scrollHeight > chat.clientHeight && space >= 40 && space <= 80;
+    };
+    await page.waitForFunction(gap, null, { timeout: 5000 });
+    await page.close();
+  });
+
   test("on: the answer comes first, and Stop or the next question ends the note", async () => {
     const page = await open(allowed);
     await showDetails(page);

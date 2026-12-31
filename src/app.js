@@ -198,7 +198,7 @@ function startNote(bubble, { question, facts, named, noData }) {
     .then((r) => {
       log(`Background note: ${r.status}${r.reason ? ` (${r.reason})` : ""} in ${r.ms.toFixed(0)} ms`);
       const chat = $("chat");
-      const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+      const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 150;
       target.innerHTML = renderNote(r, noData);
       if (!isUseful(r)) bubble.querySelector("[data-answer]").classList.remove("tech-only");
       if (atEnd) chat.scrollTop = chat.scrollHeight;
