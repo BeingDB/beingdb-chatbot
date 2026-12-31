@@ -7,6 +7,7 @@ import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
 import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
 import { describe, describeLinked, findNamed, missesNames } from "./about.js";
 import { directLookup } from "./direct.js";
+import { createConversation } from "./followup.js";
 import { isGpuLost } from "./errors.js";
 import { CHATBOT_VERSION } from "./version.js";
 
@@ -301,7 +302,7 @@ async function directReply(question) {
   if (status !== "ok" || !response.results.length) return null;
   log("Looked up without a query from the language model");
   const phrased = await writeAnswer(question, direct.dsl, response);
-  return { html: answerHtml(response, phrased) + directDetails(direct.dsl, response, phrased), facts: factsText(response, phrased), named: namedIn(response) };
+  return { html: answerHtml(response, phrased) + directDetails(direct.dsl, response, phrased), facts: factsText(response, phrased), named: namedIn(response), response };
 }
 
 async function writeAnswer(question, dsl, response) {
@@ -316,6 +317,7 @@ async function writeAnswer(question, dsl, response) {
 let generator;
 let modelInfo;
 let db, schema, prompt;
+let conversation;
 let samples = [];
 let ready = false;
 let busy = false;
@@ -568,15 +570,27 @@ async function onAsk(question, choice) {
   tick();
   const timer = setInterval(tick, 500);
   // The dataset's answer is shown before the model starts on a note.
-  const show = (answer, facts = "", named = [], noData = false) => {
+  let understood = "";
+  let answered;
+  const show = (dataset, facts = "", named = [], noData = false) => {
     clearInterval(timer);
+    const answer = dataset + understood;
     bubble.innerHTML = withNote ? withNoteSection(answer, noData) : answer;
     if (withNote) startNote(bubble, { question, facts, named, noData });
   };
   try {
     await stopNote();
+    const full = choice ? question : await conversation.understand(question);
+    if (full !== question) {
+      log(`Understood as: ${full}`);
+      understood = `<div class="tech"><h4>Understood as</h4><p>${esc(full)}</p></div>`;
+      question = full;
+    }
     const direct = choice ? await introduction(question, choice) : assisted && (await directReply(question));
-    if (direct) return show(direct.html, direct.facts, direct.named);
+    if (direct) {
+      answered = direct.response;
+      return show(direct.html, direct.facts, direct.named);
+    }
     const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
     // With a note to come, a background question must not be turned away.
@@ -609,6 +623,7 @@ async function onAsk(question, choice) {
     if (unrelated) return show(NOT_COVERED + technicalDetails(run), "", [], true);
     if (ungrounded.length) return show(unsureReply(run, ungrounded));
     const phrased = response?.results.length ? await writeAnswer(question, dsl, response) : undefined;
+    answered = response;
     show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response), !response?.results.length);
   } catch (e) {
     clearInterval(timer);
@@ -616,6 +631,7 @@ async function onAsk(question, choice) {
     bubble.innerHTML = isGpuLost(e) ? gpuLostReply(e) : `<p>Sorry, something went wrong: ${esc(e.message)}</p>`;
   } finally {
     clearInterval(timer);
+    await conversation.remember(question, answered);
     busy = false;
     setReady(ready);
     bubble.closest(".msg").scrollIntoView({ block: "end", behavior: "smooth" });
@@ -651,6 +667,7 @@ $("clear").addEventListener("click", () => {
   if (busy || !ready) return;
   note?.controller.abort();
   $("chat").innerHTML = "";
+  conversation = createConversation(db);
   greet();
   setMenu(false);
 });
@@ -686,6 +703,7 @@ renderModelPicker();
 try {
   let summary, manifest;
   ({ db, schema, prompt, summary, manifest } = await setupDatabase(log, config));
+  conversation = createConversation(db);
   $("dataset").innerHTML =
     `<p>Facts: <a href="${esc(manifest.source.repository)}" target="_blank" rel="noopener">${esc(manifest.title)}</a> ${esc(manifest.version)}. ` +
     `${esc(manifest.attribution)} Licence: ${esc(manifest.license)}.</p>` +

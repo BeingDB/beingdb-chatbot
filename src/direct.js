@@ -3,11 +3,15 @@
 import { tokens, words } from "./answer.js";
 import { findNamed } from "./about.js";
 
-const ARTICLES = new Set(["the", "a", "an"]);
-const ABOUT = /^(@|(who|what) (is|are|was|were) @|(please )?tell me (more )?about @|what (do|can) you (know|tell me) about @)$/;
+const FILLERS = new Set(["the", "a", "an", "else", "also"]);
+const ABOUT = /^((and |(what|how) about )?@|(who|what) (is|are|was|were) @|(please )?tell me (more )?about @|what (do|can) you (know|tell me) about @)$/;
 
-// "funded" also matches "fund", and "created" matches "create".
-const forms = (verb) => (verb.endsWith("ed") ? `(${verb}|${verb.slice(0, -1)}|${verb.slice(0, -2)})` : verb);
+// "funded" also matches "fund", and "created" matches "create" and "make".
+const forms = (verb) => {
+  const all = verb.endsWith("ed") ? [verb, verb.slice(0, -1), verb.slice(0, -2)] : [verb];
+  return `(${[...all, ...(verb === "created" ? ["make", "made"] : [])].join("|")})`;
+};
+const past = (verb) => (verb === "created" ? "(created|made)" : verb);
 const plurals = (noun) => `(${noun}|${noun}s|${noun}es${noun.endsWith("y") ? `|${noun.slice(0, -1)}ies` : ""})`;
 
 // The questions a verb_preposition predicate answers; @ is the known name, at `position` of the fact.
@@ -15,15 +19,17 @@ function patterns(predicate, position, role) {
   const [verb, prep, ...rest] = predicate.split("_");
   if (rest.length || !["by", "at", "in", "with", "for"].includes(prep)) return [];
   const f = forms(verb);
-  if (position === 0) {
-    if (prep === "by") return [`(who|what) ${verb} @`, `who (is|was|were) @ ${verb} by`];
-    if (prep === "at" || prep === "in") return [`where (is|was|were|did|has|have) @ ${f}( ${prep})?`];
-    return [`who (did|does|has|have) @ ${f} ${prep}`];
-  }
   // A role such as WorkOrArtist mixes kinds, so "who" or "which works" would be only partly right.
   const mixed = /[a-z]Or[A-Z]/.test(role ?? "");
+  // "Who were Mike Stubbs's collaborators?"
+  const owned = role && !mixed ? [`(who|what|which) (is|are|was|were) @ ${plurals(words(role))}`] : [];
+  if (position === 0) {
+    if (prep === "by") return [...owned, `(who|what) ${past(verb)} @`, `who (is|was|were) @ ${past(verb)} by`];
+    if (prep === "at" || prep === "in") return [...owned, `where (is|was|were|did|has|have) @ ${f}( ${prep})?`];
+    return [...owned, `who (did|does|has|have) @ ${f} ${prep}`];
+  }
   const asked = mixed ? "what" : role ? `(who|what|(which|what) ${plurals(words(role))})` : "(who|what)";
-  return [`${asked} ((is|are|was|were|has been|have been) )?${verb} ${prep} @`, ...(prep === "by" ? [`${asked} (did|has|have) @ ${f}`] : [])];
+  return [...owned, `${asked} ((is|are|was|were|has been|have been) )?${past(verb)} ${prep} @`, ...(prep === "by" ? [`${asked} (did|has|have) @ ${f}`] : [])];
 }
 
 /** { about: true } for "Who is X?", { dsl } for a one-relation lookup, or null to ask the model. */
@@ -31,7 +37,7 @@ export async function directLookup(db, question) {
   const found = await findNamed(db, question);
   if (!found.length || found.some((f) => f.start !== found[0].start)) return null;
   const { literal, start, end } = found[0];
-  const rest = (s) => tokens(s).filter((t) => !ARTICLES.has(t));
+  const rest = (s) => tokens(s).filter((t) => !FILLERS.has(t));
   const asked = [...rest(question.slice(0, start)), "@", ...rest(question.slice(end))].join(" ");
   if (ABOUT.test(asked)) return { about: true };
   if (found.length > 1) return null;

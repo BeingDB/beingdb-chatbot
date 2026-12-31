@@ -250,6 +250,22 @@ describe("the chatbot page", { skip: browser ? false : "needs an installed Chrom
     await page.close();
   });
 
+  test("follow-up questions use the last name, until the conversation is cleared", async () => {
+    const page = await open(chatbot);
+    await ask(page, WHO);
+    const bubble = await ask(page, "And who funded him?");
+    assert.equal(await page.locator(".msg.user").last().innerText(), "And who funded him?");
+    assert.match(await page.evaluate(() => window.fake.calls.at(-1).messages.at(-1).content), /^Question: who funded Kevin Atherton\?\n/);
+    assert.doesNotMatch(await bubble.innerText(), /Understood as/);
+    await showDetails(page);
+    assert.match(await bubble.innerText(), /Understood as\s+who funded Kevin Atherton\?/);
+    await page.evaluate(() => document.querySelector("#clear").click());
+    await ask(page, "Who funded him?");
+    assert.equal(await page.evaluate(() => window.fake.calls.findLast((c) => c.kind === "relevance").messages.at(-1).content), "Who funded him?");
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+
   test("the last reply is not pressed against the bottom edge", async () => {
     const page = await open(allowed);
     for (let i = 0; i < 8; i++) await ask(page, FOUND, { note: true });

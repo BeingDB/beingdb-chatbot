@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.7.1
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.8.0
     permissions:
       contents: read
       pages: write
@@ -109,7 +109,9 @@ a larger example.
   "Kevin Atherton"), text goes in quotes (`"A long title"`), numbers are plain (`42`,
   `7.99`), and dates start with `@` (`@1975`, `@1975-06-21`).
 - **Use the same name for the same thing everywhere**, so facts connect. A question such
-  as "Who is Kevin Atherton?" lists everything recorded under that name.
+  as "Who is Kevin Atherton?" uses everything recorded under that name.
+- **List your people in `person`**, one `person(kevin_atherton).` for each, if you have
+  any. Then "What did he make?" after a question about a work means its maker.
 - **Name facts as a verb and a preposition where you can**, such as `funded_by` or
   `educated_at`. Then "Who funded Peter Donebauer?" is looked up at once, without the
   language model.

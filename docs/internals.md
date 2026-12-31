@@ -18,6 +18,7 @@ index.html / eval/eval.html
   src/guard.js      chatbot only: is the question on topic, and does the query name only what it asks
   src/answer.js     chatbot only: facts -> model-written text -> check (not used by the benchmark)
   src/about.js      chatbot only: a known name -> what the facts record about it
+  src/followup.js   chatbot only: "What did he make?" -> the full question
   src/direct.js     chatbot only: a simple question about one known name -> a query, without the model
   src/supplement.js chatbot only, optional: a separate note from the model's own knowledge
   eval/src/score.js compare BeingDB results of generated vs reference queries (evaluation only)
@@ -236,6 +237,23 @@ too long to name in full gets a **Show all** link.
 
 **Show details on answers** (`body.show-tech`) reveals what is always in the page: the
 dataset and AI sections, the facts used, the query, the checks and timings.
+
+## Follow-up questions
+
+Every question is answered on its own: the model never sees the conversation, which would
+make the prompt longer and the queries worse. Instead `src/followup.js` rewrites a
+follow-up in full before anything else reads it:
+
+- **Pronouns** become the last name asked about: "What did he make?" is read as "What did
+  Mike Stubbs make?". A one-row answer counts too, so "What else did he make?" works after
+  "Who created Tape Tape?". If the facts have a `person(X)` predicate, "he" and "she" look
+  for the last person and "it" for the last thing that isn't one.
+- **"What about David Hall?"** repeats the last question with the new name.
+
+A pronoun is left alone when a name comes before it in the same question, when the last
+question had several names, or when "they" or "it" can mean something else in the
+question ("Show works and their creators"). `test/followup.test.mjs` checks that none of
+the 66 benchmark questions is changed. The details show the question as it was understood.
 
 ## Assisted mode
 
