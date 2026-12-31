@@ -57,7 +57,7 @@ function group({ predicate, position, roles, count, facts, hasMore }, name) {
     // Without roles, only the whole fact shows which way round it goes.
     return pair ? `${displayValue(fact[0])} ${relation} ${displayValue(fact[1])}` : fact.map(displayValue).join(", ");
   };
-  return { predicate, heading, count, values: [...new Set(facts.map(value))], hasMore, terms: tokens(`${relation} ${roles && pair ? words(roles[1 - position]) : ""}`) };
+  return { predicate, relation, position, roles, whole: !roles || !pair, heading, count, values: [...new Set(facts.map(value))], hasMore, terms: tokens(`${relation} ${roles && pair ? words(roles[1 - position]) : ""}`) };
 }
 
 // Words in predicate names that say nothing about the subject of a question.

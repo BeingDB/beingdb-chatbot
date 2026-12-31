@@ -1,7 +1,7 @@
 // Optional background from the language model's own knowledge, shown apart from the dataset's
 // answer. A separate model call: the answer is checked against BeingDB's rows, which a reply
 // mixing both could not pass, and the answer can be shown without waiting for this one.
-import { displayValue, header, tokens } from "./answer.js";
+import { displayValue, header, sentences, tokens } from "./answer.js";
 import { isGpuLost } from "./errors.js";
 
 export const SUPPLEMENT_MAX_TOKENS = 120;
@@ -91,8 +91,6 @@ function mentions(sentence, value) {
 // Quoted titles and speech are where small models invent most; 'the term "video art"' is fine.
 const QUOTED_NAME = /["“][^"”]*\p{Lu}[^"”]*["”]/u;
 
-const sentences = (text) => text.match(/[^.!?]+(?:[.!?]+(?![\s"”’)]|$)[^.!?]*)*[.!?]*["”’)]*\s*/g) ?? [];
-
 /** { status: "ok", text } | { status: "nothing" } | { status: "withheld", reason } */
 export function checkSupplement(raw, { cutOff = false, question = "", named = [] } = {}) {
   let text = String(raw ?? "").trim();
@@ -111,6 +109,14 @@ export function checkSupplement(raw, { cutOff = false, question = "", named = []
   return kept ? { status: "ok", text: kept } : { status: "withheld", reason: "it made claims about particular names that can't be checked", text };
 }
 
+const QUESTION_WORDS = new Set("about are can did does for from had has have her his how its know many much tell that the them they was were what when where which who whom whose why with you".split(" "));
+
+// Below an answer, a note that shares no word with the question is filler.
+function onQuestion(text, question) {
+  const said = new Set(tokens(text));
+  return tokens(question).some((t) => t.length > 2 && !QUESTION_WORDS.has(t) && said.has(t));
+}
+
 /** One model call. Only a lost GPU is thrown; `signal` cancels it. */
 export async function supplement({ question, topic, guidance, facts, named, generator, signal }) {
   const messages = supplementMessages({ question, topic, guidance, facts });
@@ -122,7 +128,9 @@ export async function supplement({ question, topic, guidance, facts, named, gene
   try {
     const gen = await generator.complete(messages, undefined, { temperature: 0, maxTokens: SUPPLEMENT_MAX_TOKENS });
     if (signal?.aborted) return done({ status: "cancelled" });
-    return done({ ...checkSupplement(gen.text, { cutOff: gen.finish === "length", question, named }), raw: gen.text, usage: gen.usage });
+    const checked = checkSupplement(gen.text, { cutOff: gen.finish === "length", question, named });
+    if (checked.status === "ok" && facts && !onQuestion(checked.text, question)) Object.assign(checked, { status: "withheld", reason: "it was not about the question" });
+    return done({ ...checked, raw: gen.text, usage: gen.usage });
   } catch (e) {
     if (isGpuLost(e)) throw e;
     return done({ status: signal?.aborted ? "cancelled" : "error", reason: e.message });

@@ -1,7 +1,7 @@
 // node --test: the written answer's prompt and the check that guards it (no model).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerMessages, answerBlocks, checkAnswer, displayValue, header, ignoredByQuery, phraseAnswer, PHRASE_ROWS, words } from "../src/answer.js";
+import { answerMessages, answerBlocks, checkAnswer, displayValue, header, ignoredByQuery, phraseAnswer, phraseRecorded, PHRASE_ROWS, recordedLines, recordedSentences, shortList, words } from "../src/answer.js";
 
 const atom = (value) => ({ type: "atom", value });
 const response = (variables, rows, extra = {}) => ({
@@ -15,6 +15,69 @@ const response = (variables, rows, extra = {}) => ({
 const bbc = response(["Person", "Employer"], [["anna_ridley", "bbc"], ["delia_derbyshire", "bbc"]]);
 const q = "Who was employed by the BBC?";
 const bbcDsl = "find Person, Employer\nwhere\n  employed_by(Person, Employer)\n  Employer = bbc";
+
+test("shortList reads as English", () => {
+  assert.equal(shortList(["A"]), "A");
+  assert.equal(shortList(["A", "B", "C"]), "A, B and C");
+  assert.equal(shortList(["A", "B", "C"], 2), "A, B and C");
+  assert.equal(shortList(["A", "B", "C", "D"], 2), "A, B and 2 more");
+});
+
+const hall = {
+  kinds: ["interviewed artist", "person"],
+  groups: [
+    { relation: "created by", position: 1, roles: ["Work", "Artist"], values: ["Vertical", "Time Check"], count: 2 },
+    { relation: "collaborated with", position: 0, roles: ["Person", "Collaborator"], values: ["Anna Ridley", "Tony Sinden"], count: 2 },
+    { relation: "used equipment", position: 0, roles: ["WorkOrArtist", "Equipment"], values: ["Portapak"], count: 1 },
+  ],
+};
+const written = (text, recorded = hall) =>
+  phraseRecorded({ question: "Who is David Hall?", name: "David Hall", lines: recordedLines("David Hall", recorded), topic: "video art", generator: { complete: async () => ({ text, finish: "stop" }) } });
+
+test("recordedLines says which way round each fact goes", () => {
+  assert.deepEqual(recordedLines("David Hall", hall).map((l) => l.text), [
+    "David Hall | is described as | interviewed artist",
+    "Vertical and Time Check | created by | David Hall",
+    "David Hall | collaborated with | Anna Ridley and Tony Sinden",
+    "David Hall | used equipment | Portapak",
+  ]);
+});
+
+test("recordedSentences: the same facts without the model", () => {
+  assert.equal(
+    recordedSentences(recordedLines("David Hall", hall)),
+    "David Hall is described as interviewed artist. Vertical and Time Check were created by David Hall. David Hall collaborated with Anna Ridley and Tony Sinden. David Hall used equipment Portapak.",
+  );
+});
+
+test("phraseRecorded keeps the sentences a single fact supports", async () => {
+  const good = "David Hall is an interviewed artist. David Hall made the works Vertical and Time Check. They collaborated with Anna Ridley and Tony Sinden. They used a Portapak.";
+  const all = await written(good);
+  assert.deepEqual([all.ok, all.text, all.dropped], [true, good, 0]);
+  for (const bad of [
+    "David Hall collaborated with Anna Ridley on Vertical.",
+    "Vertical is a pioneering and thought-provoking work.",
+    "They collaborated with Nam June Paik.",
+    "They created Time Check in 1975.",
+    "They were taught by Anna Ridley.",
+  ]) {
+    const r = await written(`${good} ${bad}`);
+    assert.deepEqual([r.ok, r.text, r.dropped], [true, good, 1], bad);
+  }
+});
+
+test("phraseRecorded rejects an answer that is mostly unsupported", async () => {
+  const r = await written("David Hall was a visionary. Their art changed television for ever. They used a Portapak.");
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /2 of 3 sentences say more than the facts/);
+  assert.equal((await written("")).ok, false);
+});
+
+test("phraseRecorded: a fact about someone's work must name the work", async () => {
+  const linked = { groups: [{ relation: "uses medium", position: 0, roles: ["WorkOrArtist", "Medium"], values: ["Videotape"], count: 1, subject: "Vertical", link: "work created by David Hall" }] };
+  assert.equal((await written("David Hall used Videotape.", linked)).ok, false);
+  assert.equal((await written("Vertical, a work created by David Hall, uses the medium Videotape.", linked)).ok, true);
+});
 
 test("displayValue humanises atoms", () => {
   assert.equal(displayValue(atom("delia_derbyshire")), "Delia Derbyshire");

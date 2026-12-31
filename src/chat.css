@@ -104,8 +104,10 @@ progress { width: 100%; height: 0.5rem; accent-color: var(--accent); }
 .facts > summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
 .facts[open] > summary { margin-bottom: 0.2rem; }
 
-.tech { display: none; margin-top: 0.6rem; border-top: 1px dashed var(--border); padding-top: 0.4rem; font-size: 0.85rem; }
+.tech, .tech-only { display: none; }
+.tech { margin-top: 0.6rem; border-top: 1px dashed var(--border); padding-top: 0.4rem; font-size: 0.85rem; }
 body.show-tech .tech { display: block; }
+body.show-tech .tech-only { display: revert; }
 .tech summary { cursor: pointer; color: var(--muted); }
 .tech h4 { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; }
 .tech table { border-collapse: collapse; font-size: 0.8rem; }
@@ -115,7 +117,11 @@ pre { background: #f4f4f6; padding: 0.6rem; overflow: auto; font-size: 0.8rem; b
 .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
 
 .source h3 { margin: 0 0 0.2rem; font-size: 0.8rem; color: var(--muted); }
-.ai-note { margin-top: 0.7rem; padding: 0.55rem 0.75rem; border: 1px dashed #b9bcc9; border-radius: 0.6rem; background: var(--bg); font-size: 0.92rem; }
+.lead, .lead + p { display: inline; }
+.lead { color: var(--muted); margin-right: 0.3rem !important; }
+.ai-note:has(.lead, .typing) { margin-top: 0.5rem; }
+body.show-tech .ai-note { margin-top: 0.7rem; padding: 0.55rem 0.75rem; border: 1px dashed #b9bcc9; border-radius: 0.6rem; background: var(--bg); font-size: 0.92rem; }
+body.show-tech .lead { display: none; }
 .ai-note .ai-notice { color: var(--warn); font-size: 0.82rem; }
 
 .composer {
@@ -134,9 +140,6 @@ pre { background: #f4f4f6; padding: 0.6rem; overflow: auto; font-size: 0.8rem; b
 .send:disabled { background: #c4c6d0; cursor: default; }
 
 .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.ai-option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; padding: 0 clamp(1rem, 3vw, 2.5rem) 0.9rem; font-size: 0.88rem; }
-.ai-option[hidden] { display: none; }
 
 @media (max-width: 560px) {
   .tagline { display: none; }

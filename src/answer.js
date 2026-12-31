@@ -1,6 +1,6 @@
-// Turns BeingDB's rows into a short natural-language answer with the language model,
-// then checks the sentence against the rows. The rows stay the source of truth: the page
-// shows them under the sentence, and falls back to them when the sentence fails the check.
+// Turns BeingDB's facts into a short natural-language answer with the language model,
+// then checks the sentence against them. The facts stay the source of truth: the page
+// falls back to a sentence built from them when the model's fails the check.
 // When the search ignores something the question names, it cannot be answering the question,
 // and phrasing its facts as an answer misattributes them, so no sentence is written.
 
@@ -102,14 +102,18 @@ export function checkAnswer(text, question, res, complete, dsl = "", knownWords 
   const known = new Set([...values.flatMap(tokens), ...tokens(question), ...tokens(dsl), ...knownWords.flatMap(tokens)]);
   const total = Math.max(res.total ?? 0, res.results.length);
   for (const n of [total, res.results.length, Math.min(res.results.length, PHRASE_ROWS)]) known.add(String(n));
+  const added = addedBy(answer, known);
+  return added.length ? { ok: false, reason: `adds ${added.join(", ")}` } : { ok: true };
+}
+
+function addedBy(answer, known) {
   const added = [];
   for (const m of answer.matchAll(/(?<=[^.!?:;\s"“(]\s+|\(|")([A-Z][\w’'-]*|\d[\d,.]*\w*)/g)) {
     const t = tokens(m[1]);
     if (t.length && !t.every((w) => known.has(w))) added.push(m[1]);
   }
   for (const m of answer.matchAll(/\b\d[\d,.]*\w*/g)) if (!tokens(m[0]).every((w) => known.has(w))) added.push(m[0]);
-  if (added.length) return { ok: false, reason: `adds ${[...new Set(added)].join(", ")}` };
-  return { ok: true };
+  return [...new Set(added)];
 }
 
 // Names (capitalised words after the first) and numbers in the question that the search does not use.
@@ -140,13 +144,116 @@ export async function phraseAnswer({ question, response, generator, dsl, signatu
   const { messages, complete } = answerMessages(question, response, { dsl, signatures, topic });
   const ignored = ignoredByQuery(question, dsl, knownWords);
   if (ignored.length) return { text: "", ok: false, skipped: true, reason: `the search does not use ${ignored.join(", ")} from the question`, complete, messages, ms: 0 };
+  const check = (text) => checkAnswer(text, question, response, complete, dsl, knownWords);
+  return { ...(await write(generator, messages, check)), complete };
+}
+
+async function write(generator, messages, check) {
   const t = performance.now();
   try {
     const gen = await generator.complete(messages, undefined, { temperature: 0, maxTokens: PHRASE_MAX_TOKENS });
     const text = (gen.text ?? "").trim();
-    const verdict = gen.finish === "length" ? { ok: false, reason: "answer was cut off" } : checkAnswer(text, question, response, complete, dsl, knownWords);
-    return { text, ...verdict, complete, messages, ms: performance.now() - t, usage: gen.usage };
+    const verdict = gen.finish === "length" ? { ok: false, reason: "answer was cut off" } : check(text);
+    return { text, ...verdict, messages, ms: performance.now() - t, usage: gen.usage };
   } catch (e) {
-    return { text: "", ok: false, reason: `model error: ${e.message}`, complete, messages, ms: performance.now() - t };
+    return { text: "", ok: false, reason: `model error: ${e.message}`, messages, ms: performance.now() - t };
   }
+}
+
+const RECORDED_VALUES = 4;
+
+export const sentences = (text) => text.match(/[^.!?]+(?:[.!?]+(?![\s"”’)]|$)[^.!?]*)*[.!?]*["”’)]*\s*/g) ?? [];
+
+/** What is recorded about one thing (describe() in about.js), a line for each kind of fact: { text, relation, values, subject, roles }. */
+export function recordedLines(name, { kinds = [], groups }) {
+  const telling = kinds.filter((k) => k !== "person");
+  const lines = telling.length ? [{ text: `${name} | is described as | ${shortList(telling)}`, relation: "", values: telling }] : [];
+  for (const { relation, position, values, count, subject, link, roles, whole } of groups) {
+    const shown = values.slice(0, values.length === RECORDED_VALUES + 1 ? RECORDED_VALUES + 1 : RECORDED_VALUES);
+    const list = shortList(values, RECORDED_VALUES, Math.max(count, values.length));
+    const about = subject ? `${subject} (${link})` : name;
+    const text = whole ? shown.join("; ") : position === 0 ? `${about} | ${relation} | ${list}` : `${list} | ${relation} | ${about}`;
+    lines.push({ text, relation, values: shown, subject, roles });
+  }
+  return lines;
+}
+
+/** The same facts as plain sentences, for when the model's fail the check. */
+export const recordedSentences = (lines) =>
+  lines
+    .map(({ text }) => {
+      const [subject, relation, object] = text.split(" | ");
+      if (!object) return `${text}.`;
+      const were = /ed by$/.test(relation) ? (/ and /.test(subject) ? "were " : "was ") : "";
+      return `${subject} ${were}${relation} ${object}.`;
+    })
+    .join(" ");
+
+// Worked example on a subject no dataset is likely to have.
+const EXAMPLE = {
+  lines: ["Ada Quill | is described as | boatbuilder and person", "Sea Otter, Grey Heron and 4 more | built by | Ada Quill", "Ada Quill | trained at | Port Ellis Yard"],
+  answer: "Ada Quill is a boatbuilder. Sea Otter, Grey Heron and 4 others were built by Ada Quill. They trained at Port Ellis Yard.",
+};
+
+const recordedRequest = (question, name, lines) => `Question: ${question}\n\nFacts about ${name}:\n${lines.map((l) => `- ${l}`).join("\n")}`;
+
+export const recordedMessages = ({ question, name, lines, topic }) => [
+  {
+    role: "system",
+    content:
+      `You turn facts into plain English for a chatbot about ${topic}.\n` +
+      `Write one short sentence for each fact, in the same order, as one paragraph: no lists, no headings and no Markdown.\n` +
+      `Each sentence says only what its own fact says, using the fact's own words for the relation. ` +
+      `Never join two facts in one sentence, and never add descriptions, opinions, reasons or anything else you know.\n` +
+      `If a fact is about something ${name} made, name that thing.\n` +
+      `Use the name or "they", never "he" or "she".`,
+  },
+  { role: "user", content: recordedRequest("Who is Ada Quill?", "Ada Quill", EXAMPLE.lines) },
+  { role: "assistant", content: EXAMPLE.answer },
+  { role: "user", content: recordedRequest(question, name, lines.map((l) => l.text)) },
+];
+
+// Words a sentence may add to its fact without adding a claim.
+const GLUE = new Set(
+  ("also among another been both described each have including known like made many more most named other others several some such than that their them there " +
+    "these they this total were what when where which while with work worked working works").split(" "),
+);
+const SAME = { made: "creat", make: "creat", makes: "creat", uses: "use", used: "use", using: "use" };
+const stem = (w) => SAME[w] ?? (w.length > 4 ? w.replace(/(?:ions?|ing|ed|es|s|e)$/, "") : w);
+
+// Whether one fact supports the whole sentence: its values, its relation and its wording.
+function supported(sentence, lines, known) {
+  const said = new Set(tokens(sentence));
+  const stems = new Set([...said].map(stem));
+  const named = lines.flatMap((l) => l.values).filter((v) => mentions(said, v));
+  if (!named.length || addedBy(` ${sentence}`, known).length) return false;
+  return lines.some((l) => {
+    if (!named.every((v) => l.values.includes(v))) return false;
+    if (l.subject && !mentions(said, l.subject)) return false;
+    const relation = tokens(l.relation).filter((t) => t.length >= 4);
+    if (relation.length && !relation.some((t) => stems.has(stem(t)))) return false;
+    const own = new Set(tokens(`${l.text} ${(l.roles ?? []).map(words).join(" ")}`).map(stem));
+    return [...said].every((t) => t.length < 4 || GLUE.has(t) || own.has(stem(t)));
+  });
+}
+
+/** The model's sentences about recorded facts, without those that no single fact supports. */
+export async function phraseRecorded({ question, name, lines, generator, topic, knownWords = [] }) {
+  const known = new Set([question, name, ...lines.map((l) => l.text), ...knownWords].flatMap(tokens));
+  const result = await write(generator, recordedMessages({ question, name, lines, topic }), (text) => (text ? { ok: true } : { ok: false, reason: "empty answer" }));
+  if (!result.ok) return result;
+  const all = sentences(result.text);
+  const kept = all.filter((s) => supported(s, lines, known));
+  const dropped = all.length - kept.length;
+  if (kept.length < lines.length / 2) return { ...result, ok: false, reason: `${dropped} of ${all.length} sentences say more than the facts` };
+  return { ...result, raw: result.text, text: kept.join("").trim(), dropped };
+}
+
+/** "A, B and C", or "A, B and 5 more". */
+export function shortList(items, max = 10, total = items.length) {
+  // "and 1 more" is no shorter than the item itself.
+  const shown = items.slice(0, items.length === max + 1 ? max + 1 : max);
+  const rest = total - shown.length;
+  if (rest > 0) return `${shown.join(", ")} and ${rest} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown.join("");
 }

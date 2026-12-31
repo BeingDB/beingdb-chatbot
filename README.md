@@ -15,9 +15,9 @@ question
   -> answer                                          comes from the facts, never from the model's memory
 ```
 
-The model only translates the question, and phrases the rows BeingDB returns. A
-sentence that leaves out a name, or adds one that isn't in the facts, is discarded in
-favour of a plain list. **Show the facts** under each answer lists the exact facts.
+The model only translates the question, and puts the facts BeingDB finds into words. A
+sentence that names something the facts don't is discarded, in favour of a plainer one
+built from the facts. **Show details on answers** in the ☰ menu lists the exact facts.
 
 ## Make your own chatbot
 
@@ -81,7 +81,7 @@ on:
   workflow_dispatch:
 jobs:
   site:
-    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.6.1
+    uses: beingdb/beingdb-chatbot/.github/workflows/publish.yml@v0.7.0
     permissions:
       contents: read
       pages: write
@@ -144,16 +144,15 @@ ask the language model for background, such as what a term means. This needs cha
 }
 ```
 
-Visitors have an **Assisted mode** switch under the question box. It is on when they
-arrive. While it is on, simple questions are looked up directly, a question that no query
-answers shows what is recorded about the name in it, and, with this setting, each reply
-has two parts:
+A reply can then end with a short note from the model's own memory, after the words "From
+general knowledge". Notes that add nothing are left out. When your facts have no answer,
+the model's own answer is the whole reply, and only the details say where it came from. In
+the ☰ menu, visitors can:
 
-- **Dataset answer**: from your facts, or a line saying that no answer was found there.
-- **Additional AI knowledge**: a short note from the model's own memory, marked as not
-  independently verified.
-
-With the switch off, visitors see only the results of the model's queries.
+- turn on **Show details on answers**, which separates the **Dataset answer** from
+  **Additional AI knowledge**, marked as not independently verified, and lists the facts
+- turn off **Assisted mode**, which removes the notes, and also the direct lookups and
+  related facts that help when the model's query falls short. It is on at every visit.
 
 Small models get things wrong, and nothing checks whether a note is true. Try questions
 about your subject before you publish with this, and see

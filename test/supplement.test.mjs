@@ -104,6 +104,13 @@ test("a note that was cut off ends at its last whole sentence", async () => {
   assert.equal((await supplement({ ...args, generator: reply("A carucate was a", "length") })).status, "nothing");
 });
 
+test("below an answer, a note that is not about the question is left out", async () => {
+  const note = (facts, text) => supplement({ ...args, question: "Who is Kevin Atherton?", facts, generator: reply(text) });
+  assert.equal((await note("Kevin Atherton is an artist.", "Video art uses video technology.")).reason, "it was not about the question");
+  assert.equal((await note("Kevin Atherton is an artist.", "Kevin Atherton was interviewed for REWIND.")).status, "ok");
+  assert.equal((await note("", "Video art uses video technology.")).status, "ok");
+});
+
 test("a failed call is reported; only a lost GPU is thrown", async () => {
   const failing = (message) => ({ complete: async () => { throw new Error(message); } });
   assert.equal((await supplement({ ...args, generator: failing("out of memory") })).status, "error");

@@ -16,8 +16,8 @@ index.html / eval/eval.html
   src/generator.js  WebLLM engine (the only model-specific module)
   src/pipeline.js   ask(): generate -> BeingDB diagnose/query -> bounded repair
   src/guard.js      chatbot only: is the question on topic, and does the query name only what it asks
-  src/answer.js     chatbot only: rows -> model-written sentence -> check (not used by the benchmark)
-  src/about.js      chatbot only: no answer, but a known name -> what the facts record about it
+  src/answer.js     chatbot only: facts -> model-written text -> check (not used by the benchmark)
+  src/about.js      chatbot only: a known name -> what the facts record about it
   src/direct.js     chatbot only: a simple question about one known name -> a query, without the model
   src/supplement.js chatbot only, optional: a separate note from the model's own knowledge
   eval/src/score.js compare BeingDB results of generated vs reference queries (evaluation only)
@@ -217,16 +217,36 @@ The three policies are one option, `--repair-policy model|db-guided|proven-only`
 (`ask({ repairPolicy })`); `--db-guided-repair` remains an alias of
 `db-guided`, and conflicting options are rejected.
 
+## What visitors see
+
+A reply is a short text, whichever way the facts were found. The model always writes it,
+in a separate call, and code checks it:
+
+- **From a query's rows** (`phraseAnswer`): it may not leave out a value from a complete
+  result, or add a name or number.
+- **From what is recorded about a name** (`phraseRecorded`): each sentence must be
+  supported by one fact: its values, its relation, and nearly all its words. Asked for
+  flowing prose, Llama 3.2 3B called a work an artist and praised everyone, so the prompt
+  asks for one plain sentence for each fact. Unsupported sentences are left out; if too
+  few remain, all are replaced.
+
+When the check fails, code builds plain sentences from the facts. When there are no facts,
+the reply is the AI note if there is a useful one, and otherwise a fixed sentence. A result
+too long to name in full gets a **Show all** link.
+
+**Show details on answers** (`body.show-tech`) reveals what is always in the page: the
+dataset and AI sections, the facts used, the query, the checks and timings.
+
 ## Assisted mode
 
-The **Assisted mode** switch is on at every visit. It adds three things: direct lookups,
-what the facts record about a name, and, if `chatbot.json` allows them, AI notes. With it
-off, visitors see only the results of the model's queries.
+The **Assisted mode** switch in the ☰ menu is on at every visit. It adds three things:
+direct lookups, what the facts record about a name, and, if `chatbot.json` allows them, AI
+notes. With it off, visitors see only the results of the model's queries.
 
 ### Direct lookups
 
 Small models get even "Who funded Peter Donebauer?" wrong at times. `src/direct.js`
-answers such questions before any model call:
+finds the facts for such questions without a query from the model:
 
 1. The question must name exactly one known thing.
 2. The rest must match, word for word, a question pattern for a two-value predicate named
@@ -235,7 +255,7 @@ answers such questions before any model call:
 3. Exactly one predicate must match. It becomes an ordinary query, which BeingDB runs.
 
 Anything else, even one extra word, goes to the model. "Who is X?" and "Tell me about X"
-skip the model too, and show what is recorded, as below. `test/direct.test.mjs` runs all
+need no query either, and use what is recorded, as below. `test/direct.test.mjs` runs all
 66 benchmark questions through this: 10 are answered, each with the reference answer.
 
 ### What the facts record about a name
@@ -249,18 +269,17 @@ name in the question or is not about it),
    misspellings. A single word counts only if it has a capital or is the whole question,
    because words like "video" are values too.
 2. One match: `about()` lists its facts. Several: the visitor chooses.
-3. "Who is X?" shows everything. Any other question shows only the facts that share a word
-   with it. If there are none, the chatbot looks at the things X made (`created_by`,
-   `founded_by`): "What media did Mike Stubbs use?" finds the medium of one of his works,
-   and the reply says it is the work's. If that fails too, the reply is one line. The full
-   list is in the technical details, which visitors turn on in the ☰ menu.
-4. Headings read as part of a sentence: `funded_by(Recipient, Funder)` gives "Funded by"
-   for the recipient, and `created_by(Work, Artist)` gives "Work created by Kevin
-   Atherton" for the artist. Without declared roles, whole facts are shown.
+3. "Who is X?" uses the largest groups of facts. Any other question uses only the facts
+   that share a word with it. If there are none, the chatbot looks at the things X made
+   (`created_by`, `founded_by`): "What media did Mike Stubbs use?" finds the medium of one
+   of his works, and the reply must name the work. If that fails too, the reply is one
+   line. The full list is in the details.
+4. Headings in that list read as part of a sentence: `funded_by(Recipient, Funder)` gives
+   "Funded by" for the recipient, and `created_by(Work, Artist)` gives "Work created by
+   Kevin Atherton" for the artist. Without declared roles, whole facts are shown.
 
-No language model is involved, so nothing here can be invented, and it takes a few
-milliseconds. The benchmark uses neither this nor direct lookups: it measures the model's
-queries.
+Finding the facts takes a few milliseconds and involves no language model. The benchmark
+uses neither this nor direct lookups: it measures the model's queries.
 
 ## Optional AI background notes
 

@@ -1,2 +1,2 @@
 // Same as in package.json; `npm test` checks this.
-export const CHATBOT_VERSION = "0.6.1";
+export const CHATBOT_VERSION = "0.7.0";

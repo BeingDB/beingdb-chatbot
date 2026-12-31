@@ -2,7 +2,7 @@ import { setupDatabase, setupModel, modelIsCached, CHAT_MODELS } from "./setup.j
 import { loadConfig } from "./beingdb.js";
 import { DEFAULT_MODEL, prebuiltModels } from "./generator.js";
 import { ask } from "./pipeline.js";
-import { displayValue, words, header, isAggregate, ignoredByQuery, phraseAnswer, answerBlocks } from "./answer.js";
+import { displayValue, words, header, isAggregate, ignoredByQuery, phraseAnswer, phraseRecorded, recordedLines, recordedSentences, shortList, answerBlocks } from "./answer.js";
 import { checkRelevance, ungroundedConstants, usesQuestion } from "./guard.js";
 import { factsText, namedIn, supplement, supplementSettings } from "./supplement.js";
 import { describe, describeLinked, findNamed, missesNames } from "./about.js";
@@ -53,24 +53,16 @@ export function resultsTable(res) {
 }
 
 // Friendly display of BeingDB values lives in answer.js (shared with the model's answer prompt).
-const plural = (w) => (/[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : /(s|x|ch|sh)$/.test(w) ? w + "es" : w + "s");
+const plural = (w) => (w === "person" ? "people" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : /(s|x|ch|sh)$/.test(w) ? w + "es" : w + "s");
 
 const SHOWN = 10;
 const moreButton = (n) => (n > SHOWN ? `<button class="more" data-more>Show all ${n}</button>` : "");
 const hiddenIf = (i) => (i >= SHOWN ? " hidden data-extra" : "");
 
-export function friendlyAnswer(res, { intro: withIntro = true } = {}) {
+// Every row as a list or table.
+function factList(res) {
   const n = res.results.length;
-  if (!n) return `<p>I couldn't find anything in the facts that matches that. Try rephrasing, or ask about something else.</p>`;
   const vars = res.variables;
-  const noun = vars.length === 1 && !isAggregate(vars[0]) ? words(vars[0]) : "result";
-  const things = (k) => `${k} ${k === 1 ? noun : plural(noun)}`;
-  const intro =
-    res.total !== undefined && res.total > n
-      ? `Here are the first ${things(n)} of ${res.total} I found:`
-      : res.hasMore || res.truncated
-        ? `Here are ${things(n)} I found (there are more):`
-        : `I found ${things(n)}:`;
   let body;
   if (vars.length === 1) {
     body = `<ul>${res.results.map((r, i) => `<li${hiddenIf(i)}>${esc(displayValue(r[vars[0]]))}</li>`).join("")}</ul>`;
@@ -81,8 +73,35 @@ export function friendlyAnswer(res, { intro: withIntro = true } = {}) {
       .join("");
     body = `<div class="table-wrap"><table class="answer-table"><tr>${head}</tr>${rows}</table></div>`;
   }
-  return `${withIntro ? `<p>${esc(intro)}</p>` : ""}${body}${moreButton(n)}`;
+  return `${body}${moreButton(n)}`;
 }
+
+// The rows as one sentence, for when the model's own is missing or wrong.
+function plainSentence(res) {
+  const vars = res.variables;
+  const n = Math.max(res.total ?? 0, res.results.length);
+  const items = res.results.map((r) => vars.map((v) => displayValue(r[v])).join(" – "));
+  if (vars.length === 1 && isAggregate(vars[0])) return `The ${words(vars[0])} is ${items[0]}.`;
+  const noun = vars.length === 1 ? words(vars[0]) : "result";
+  return `I found ${res.hasMore || res.truncated ? "at least " : ""}${n} ${n === 1 ? noun : plural(noun)}: ${shortList(items, SHOWN, n)}.`;
+}
+
+// The written answer, with a way to see every row when the text names only some.
+function answerHtml(res, phrased) {
+  const n = res.results.length;
+  const partial = phrased?.ok ? !phrased.complete : n > SHOWN;
+  return (
+    (phrased?.ok ? paragraphs(phrased.text) : `<p>${esc(plainSentence(res))}</p>`) +
+    (partial ? `<details class="facts"><summary>Show all ${n}${res.hasMore || res.truncated ? "+" : ""}</summary>${factList(res)}</details>` : "") +
+    `<div class="tech"><h4>Facts used</h4>${factList(res)}</div>`
+  );
+}
+
+const writtenDetails = (phrased) =>
+  phrased
+    ? `<details${phrased.ok ? "" : " open"}><summary>Written answer: ${phrased.ok ? `<span class="ok">passed the check</span>` : `<span class="warn">${phrased.skipped ? "skipped" : "rejected"} (${esc(phrased.reason)}); showing a plain sentence</span>`} · ${phrased.ms.toFixed(0)} ms</summary>
+      <pre>${esc(phrased.messages.at(-1).content)}</pre><pre>${esc(phrased.raw || phrased.text || "(no text)")}</pre></details>`
+    : "";
 
 function technicalDetails(run, phrased) {
   const last = run.attempts.at(-1);
@@ -107,8 +126,7 @@ function technicalDetails(run, phrased) {
     <p class="muted">LLM: ${run.llmMs.toFixed(0)} ms (${run.attempts.length} call${run.attempts.length > 1 ? "s" : ""}) ·
       BeingDB: ${run.dbMs.toFixed(1)} ms · total: ${run.totalMs.toFixed(0)} ms</p>
     <details${run.repairs > 0 ? " open" : ""}><summary>Attempts and BeingDB feedback</summary>${attempts}</details>
-    ${phrased ? `<details${phrased.ok ? "" : " open"}><summary>Written answer: ${phrased.ok ? `<span class="ok">passed the check</span>` : `<span class="warn">${phrased.skipped ? "skipped" : "rejected"} (${esc(phrased.reason)}); showing the plain list</span>`} · ${phrased.ms.toFixed(0)} ms</summary>
-      <pre>${esc(phrased.messages.at(-1).content)}</pre><pre>${esc(phrased.text || "(no text)")}</pre></details>` : ""}
+    ${writtenDetails(phrased)}
     ${last.db?.status === "ok" ? `<details><summary>BeingDB rows</summary>${resultsTable(last.db.response)}</details>` : ""}
     ${last.db ? `<details><summary>Raw BeingDB response</summary><pre>${esc(JSON.stringify(last.db.response, null, 2))}</pre></details>` : ""}
   </div>`;
@@ -119,31 +137,19 @@ const paragraphs = (text) =>
     .map((b) => (b.type === "ul" ? `<ul>${b.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p>${esc(b.text)}</p>`))
     .join("");
 
-// With a background note below it, the answer must say exactly what the dataset did or did not settle.
-const NO_MATCH = `<p>No matching information was found in the dataset. That only means it isn't recorded there, not that it isn't true.</p>`;
-const NOT_COMPLETED = `<p>The dataset query could not be completed, so I can't tell whether the dataset has an answer. Could you try rephrasing the question?</p>`;
+// There are no facts to write from here, so these are fixed.
+const NO_MATCH = `<p>I looked, but nothing recorded matches that.</p>`;
+const NOT_COMPLETED = `<p>I couldn't work out how to look that up. Could you try rephrasing the question?</p>`;
 // The model's judgement, which can be wrong, so this doesn't say that the dataset has no answer.
-const NOT_COVERED = `<p>I couldn't find an answer to this in the dataset.</p>`;
+const NOT_COVERED = `<p>I can't answer that from the facts I have.</p>`;
+const TOPIC = `<p>I know about ${esc(config.topic)}.</p>`;
 
 function renderRun(run, phrased, withNote) {
-  const last = run.attempts.at(-1);
-  const res = last.db?.response;
+  const res = run.attempts.at(-1).db?.response;
   const text =
     run.outcome === "ok"
-      ? phrased?.ok
-        ? `${paragraphs(phrased.text)}<details class="facts"><summary>Show the facts (${res.results.length}${
-            res.hasMore || res.truncated ? "+" : ""
-          })</summary>${friendlyAnswer(res, { intro: false })}</details>`
-        : withNote && !res.results.length
-          ? NO_MATCH
-          : friendlyAnswer(res)
-      : run.outcome === "unsupported"
-        ? withNote
-          ? NOT_COVERED
-          : `<p>Sorry, I can't answer that from the facts I have. I know about ${esc(config.topic)}.</p>`
-        : withNote
-          ? NOT_COMPLETED
-          : `<p>Sorry, I couldn't work out how to answer that. Could you try rephrasing the question?</p>`;
+      ? res.results.length ? answerHtml(res, phrased) : NO_MATCH
+      : run.outcome === "unsupported" ? NOT_COVERED + (withNote ? "" : TOPIC) : NOT_COMPLETED;
   return text + technicalDetails(run, phrased);
 }
 
@@ -156,15 +162,21 @@ const NOTE_STATUS = {
   error: () => "The language model couldn't write this note.",
 };
 
-const withNoteSection = (answer) =>
-  `<section class="source"><h3>Dataset answer</h3>${answer}</section>
-   <section class="source ai-note"><h3>Additional AI knowledge</h3><div data-note></div></section>`;
+// With nothing found, the dataset's part stays hidden while the model may still have an answer.
+const withNoteSection = (answer, noData) =>
+  `<section class="source${noData ? " tech-only" : ""}" data-answer><h3 class="tech-only">Dataset answer</h3>${answer}</section>
+   <section class="source ai-note"><h3 class="tech-only">Additional AI knowledge</h3><div data-note></div></section>`;
 
-function renderNote(r) {
+// "I have no reliable information about X" says nothing a reader needs.
+const SAYS_NOTHING = /^I have no reliable information\b[^.]*\.?$/i;
+const isUseful = (r) => r.status === "ok" && !SAYS_NOTHING.test(r.text);
+
+function renderNote(r, noData) {
   const body =
     r.status === "ok"
-      ? `<p class="ai-notice">Generated from the language model's general knowledge. Not independently verified.</p>${paragraphs(r.text)}`
-      : `<p class="muted">${esc(NOTE_STATUS[r.status](r))}</p>`;
+      ? `<p class="ai-notice tech-only">Generated from the language model's general knowledge. Not independently verified.</p>` +
+        (isUseful(r) ? `${noData ? "" : `<p class="lead">From general knowledge:</p>`}${paragraphs(r.text)}` : `<div class="tech-only">${paragraphs(r.text)}</div>`)
+      : `<p class="muted tech-only">${esc(NOTE_STATUS[r.status](r))}</p>`;
   return `${body}<div class="tech"><h4>Background note <span class="muted">(${esc(modelInfo?.modelId ?? modelId)}, ${r.ms.toFixed(0)} ms, ${esc(r.status)}${r.reason ? `: ${esc(r.reason)}` : ""})</span></h4>
     <details><summary>What the model was asked, and its reply</summary><pre>${esc(r.messages.map((m) => m.content).join("\n\n"))}</pre><pre>${esc(r.raw ?? "(no text)")}</pre></details></div>`;
 }
@@ -176,9 +188,9 @@ async function stopNote() {
   await note?.done;
 }
 
-function startNote(bubble, { question, facts, named }) {
+function startNote(bubble, { question, facts, named, noData }) {
   const target = bubble.querySelector("[data-note]");
-  target.innerHTML = `<p><span class="typing"><span></span><span></span><span></span></span>Adding background… <button class="more" data-stop-note>Stop</button></p>`;
+  target.innerHTML = `<p><span class="typing"><span></span><span></span><span></span></span><span class="tech-only">Adding background… <button class="more" data-stop-note>Stop</button></span></p>`;
   const controller = new AbortController();
   const mine = { controller };
   note = mine;
@@ -187,7 +199,8 @@ function startNote(bubble, { question, facts, named }) {
       log(`Background note: ${r.status}${r.reason ? ` (${r.reason})` : ""} in ${r.ms.toFixed(0)} ms`);
       const chat = $("chat");
       const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
-      target.innerHTML = renderNote(r);
+      target.innerHTML = renderNote(r, noData);
+      if (!isUseful(r)) bubble.querySelector("[data-answer]").classList.remove("tech-only");
       if (atEnd) chat.scrollTop = chat.scrollHeight;
     })
     .catch((e) => {
@@ -209,19 +222,16 @@ const relevanceDetails = (gate) =>
     <p class="muted">The model replied “${esc(gate.text)}” in ${gate.ms.toFixed(0)} ms, so no search was made.</p></div>`;
 
 // The search used names the question never mentions, so the model probably guessed.
-function unsureReply(run, names, withNote) {
+function unsureReply(run, names) {
   const res = run.attempts.at(-1).db.response;
   const list = names.map((n) => `“${esc(words(n))}”`).join(", ");
-  const intro = withNote
-    ? `I didn't find a clear answer to this in the dataset. My search was about ${list}, which your question doesn't mention.`
-    : `I'm not sure I understood. My search was about ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?`;
-  return `<p>${intro}</p>
-    <details class="facts"><summary>Show what I found anyway</summary>${friendlyAnswer(res)}</details>${technicalDetails(run)}`;
+  return `<p>I'm not sure I understood. I looked for ${list}, which your question doesn't mention. Could you rephrase it, naming what you mean?</p>
+    ${res.results.length ? `<div class="tech"><h4>What the search found</h4>${factList(res)}</div>` : ""}${technicalDetails(run)}`;
 }
 
 // ---- what the dataset records about something a question names ----
 
-const GROUPS_SHOWN = 6;
+const GROUPS_WRITTEN = 5;
 const VALUES_SHOWN = 5;
 
 function aboutList({ kinds, groups }) {
@@ -233,61 +243,72 @@ function aboutList({ kinds, groups }) {
   return (kinds.length ? `<p>Recorded as: ${esc(kinds.join(", "))}.</p>` : "") + (groups.length ? `<ul>${groups.map(item).join("")}</ul>` : "");
 }
 
-// The reply for a question that got no answer but names something in the facts, or null.
-async function aboutReply(question, { everything = false } = {}) {
+// The reply for a question that names something in the facts, or null: { html, facts, named }.
+async function aboutReply(question, { introduce = false } = {}) {
   const found = await findNamed(db, question);
   if (!found.length) return null;
   log(`Named in the question: ${found.map((f) => f.literal).join(", ")}`);
   if (found.length > 1) {
     const chips = found.map((f) => `<button class="chip" data-about="${esc(f.literal)}">${esc(f.name)}</button>`).join("");
-    return { html: `<p>The dataset has facts about these. Which would you like to see?</p><div class="suggestions">${chips}</div>`, named: [] };
+    return { html: `<p>I know something about each of these. Which do you mean?</p><div class="suggestions">${chips}</div>`, facts: "", named: [] };
   }
-  const about = await describe(db, found[0], question);
+  return introduce ? introduction(question, found[0]) : relevantAnswer(question, found[0]);
+}
+
+async function introduction(question, choice) {
+  const about = await describe(db, choice);
+  return about && writeRecorded(question, about, { kinds: about.kinds, groups: about.groups.slice(0, GROUPS_WRITTEN) });
+}
+
+// Only what was asked, for the thing itself or else for the things it made.
+async function relevantAnswer(question, choice) {
+  const about = await describe(db, choice, question);
   if (!about) return null;
-  return { html: everything ? aboutHtml(about) : await askedHtml(about, found[0], question), named: about.named };
+  const groups = about.groups.filter((g) => g.relevant);
+  if (groups.length) return writeRecorded(question, about, { groups });
+  const linked = await describeLinked(db, choice, question);
+  if (!linked) return { html: `<p>I don't have that recorded for ${esc(about.name)}.</p>${everythingDetails(about)}`, facts: "", named: about.named, noData: true };
+  const rows = linked.items.flatMap((item) =>
+    item.groups.map((g) => ({ ...g, subject: item.name, link: linked.link, heading: `${item.name} (${linked.link}), ${g.heading.toLowerCase()}` })),
+  );
+  return writeRecorded(question, about, { groups: rows });
+}
+
+async function writeRecorded(question, about, recorded) {
+  stage = "Writing the answer";
+  const lines = recordedLines(about.name, recorded);
+  const phrased = await phraseRecorded({ question, name: about.name, lines, generator, topic: config.topic, knownWords: [config.title] });
+  log(`Written answer ${phrased.ok ? `accepted, ${phrased.dropped} sentence(s) left out` : `rejected (${phrased.reason})`} in ${phrased.ms.toFixed(0)} ms`);
+  const text = phrased.ok ? phrased.text : recordedSentences(lines);
+  return {
+    html: `${paragraphs(text)}${everythingDetails(about)}<div class="tech">${writtenDetails(phrased)}</div>`,
+    facts: text,
+    named: about.named,
+  };
 }
 
 const everythingDetails = (about) => `<div class="tech"><h4>Everything recorded about ${esc(about.name)}</h4>${aboutList(about)}</div>`;
 
-function aboutHtml(about) {
-  const more = about.groups.length > GROUPS_SHOWN;
-  return `<p>Here ${more ? "are the main facts" : "is what"} the dataset records about ${esc(about.name)}:</p>${aboutList({ ...about, groups: about.groups.slice(0, GROUPS_SHOWN) })}${more ? everythingDetails(about) : ""}`;
-}
+const directDetails = (dsl, response, phrased) =>
+  `<div class="tech"><h4>Query <span class="muted">(built without the language model)</span></h4><pre>${esc(dsl)}</pre>${writtenDetails(phrased)}<details><summary>BeingDB rows</summary>${resultsTable(response)}</details></div>`;
 
-// Only what was asked; the rest is in the technical details.
-async function askedHtml(about, choice, question) {
-  const all = everythingDetails(about);
-  const groups = about.groups.filter((g) => g.relevant);
-  if (groups.length) return `<p>The dataset records this about ${esc(about.name)}:</p>${aboutList({ kinds: [], groups })}${all}`;
-  const linked = await describeLinked(db, choice, question);
-  if (!linked) return `<p>I don't see that recorded for ${esc(about.name)}.</p>${all}`;
-  const rows = linked.items.flatMap((item) => item.groups.map((g) => ({ ...g, heading: `${item.name}, ${g.heading.toLowerCase()}` })));
-  return `<p>I don't see that recorded for ${esc(about.name)} directly, but it is for ${esc(linked.link)}:</p>${aboutList({ kinds: [], groups: rows })}${all}`;
-}
-
-const directDetails = (dsl, response) =>
-  `<div class="tech"><h4>Found without the language model</h4>${dsl ? `<pre>${esc(dsl)}</pre><details><summary>BeingDB rows</summary>${resultsTable(response)}</details>` : ""}</div>`;
-
-// A question simple enough to look up without the model: { html, facts, named }, or null.
+// A question simple enough to look up without a query from the model, or null.
 async function directReply(question) {
   const direct = await directLookup(db, question);
-  if (direct?.about) {
-    const about = await aboutReply(question, { everything: true });
-    return about && { html: about.html + directDetails(), facts: "", named: about.named };
-  }
   if (!direct) return null;
+  if (direct.about) return aboutReply(question, { introduce: true });
   const { status, response } = await db.query(direct.dsl);
   if (status !== "ok" || !response.results.length) return null;
-  log("Looked up without the language model");
-  return { html: friendlyAnswer(response) + directDetails(direct.dsl, response), facts: factsText(response), named: namedIn(response) };
+  log("Looked up without a query from the language model");
+  const phrased = await writeAnswer(question, direct.dsl, response);
+  return { html: answerHtml(response, phrased) + directDetails(direct.dsl, response, phrased), facts: factsText(response, phrased), named: namedIn(response) };
 }
 
-// A name chosen from several: BeingDB answers it directly.
-async function onAbout(choice) {
-  if (busy || !db) return;
-  addMessage("user", choice.name);
-  const about = await describe(db, choice);
-  addMessage("bot", about ? aboutHtml(about) : NOT_COVERED);
+async function writeAnswer(question, dsl, response) {
+  stage = "Writing the answer";
+  const phrased = await phraseAnswer({ question, response, generator, dsl, signatures: schema.signatures, topic: config.topic, knownWords: [config.title] });
+  log(`Written answer ${phrased.ok ? "accepted" : `${phrased.skipped ? "skipped" : "rejected"} (${phrased.reason})`} in ${phrased.ms.toFixed(0)} ms`);
+  return phrased;
 }
 
 // ---- chat UI ----
@@ -528,7 +549,8 @@ function gpuLostReply(e) {
   );
 }
 
-async function onAsk(question) {
+// `choice` is a name picked from several.
+async function onAsk(question, choice) {
   question = question.trim();
   if (!question || !ready || busy) return;
   busy = true;
@@ -546,14 +568,14 @@ async function onAsk(question) {
   tick();
   const timer = setInterval(tick, 500);
   // The dataset's answer is shown before the model starts on a note.
-  const show = (answer, facts = "", named = []) => {
+  const show = (answer, facts = "", named = [], noData = false) => {
     clearInterval(timer);
-    bubble.innerHTML = withNote ? withNoteSection(answer) : answer;
-    if (withNote) startNote(bubble, { question, facts, named });
+    bubble.innerHTML = withNote ? withNoteSection(answer, noData) : answer;
+    if (withNote) startNote(bubble, { question, facts, named, noData });
   };
   try {
     await stopNote();
-    const direct = assisted && (await directReply(question));
+    const direct = choice ? await introduction(question, choice) : assisted && (await directReply(question));
     if (direct) return show(direct.html, direct.facts, direct.named);
     const gate = await checkRelevance({ question, generator, topic: config.topic, onTopic });
     log(`Relevance check: “${gate.text}”${gate.error ? ` (error: ${gate.error})` : ""} in ${gate.ms.toFixed(0)} ms`);
@@ -582,20 +604,12 @@ async function onAsk(question) {
     if (missed) log(`The search does not use ${ignored.join(", ")} from the question, so its results are not shown`);
     if (assisted && (unrelated || ungrounded.length || missed || !response?.results.length)) {
       const about = await aboutReply(question);
-      if (about) return show(about.html + technicalDetails(run), "", about.named);
+      if (about) return show(about.html + technicalDetails(run), about.facts, about.named, about.noData);
     }
-    if (unrelated) return show(NOT_COVERED + technicalDetails(run));
-    if (ungrounded.length) return show(unsureReply(run, ungrounded, withNote));
-    let phrased;
-    if (response?.results.length) {
-      stage = "Writing the answer";
-      phrased = await phraseAnswer({
-        question, response, generator, dsl: run.attempts.at(-1).reply.dsl, signatures: schema.signatures,
-        topic: config.topic, knownWords: [config.title],
-      });
-      log(`Written answer ${phrased.ok ? "accepted" : `${phrased.skipped ? "skipped" : "rejected"} (${phrased.reason})`} in ${phrased.ms.toFixed(0)} ms`);
-    }
-    show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response));
+    if (unrelated) return show(NOT_COVERED + technicalDetails(run), "", [], true);
+    if (ungrounded.length) return show(unsureReply(run, ungrounded));
+    const phrased = response?.results.length ? await writeAnswer(question, dsl, response) : undefined;
+    show(renderRun(run, phrased, withNote), factsText(response, phrased), namedIn(response), !response?.results.length);
   } catch (e) {
     clearInterval(timer);
     log(`Error: ${e.message}`);
@@ -655,7 +669,7 @@ $("question").addEventListener("keydown", (e) => {
 });
 $("chat").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
-  if (chip?.dataset.about && !chip.disabled) return onAbout({ literal: chip.dataset.about, name: chip.textContent });
+  if (chip?.dataset.about && !chip.disabled) return onAsk(`Tell me about ${chip.textContent}`, { literal: chip.dataset.about, name: chip.textContent });
   if (chip && !chip.disabled) return onAsk(chip.dataset.question);
   if (e.target.closest("[data-load]")) return loadModel(e.target.closest(".bubble"), !!$("chat").querySelector(".suggestions"));
   if (e.target.closest("[data-reload]")) return location.reload();
